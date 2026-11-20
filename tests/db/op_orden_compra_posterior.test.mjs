@@ -106,7 +106,7 @@ await test('[RF-COM-03][E8] encargo de 20: recibir 8 → recibida_parcial, stock
   assert.equal(r2.status, 'ok', JSON.stringify(r2));
   assert.equal(r2.resultado.estado, 'recibida');
   assert.equal(r2.resultado.recibido[0].cantidad_recibida, 20, 'acumulado, no delta');
-  assert.equal(await stockDe(CAFE), 28);
+  assert.equal(await stockDe(CAFE), 20);
 });
 
 await test('[RN-COM-01][E8] recibir más de lo pedido (acumulado) → E_SOBRE_RECEPCION sin escribir nada', async () => {
