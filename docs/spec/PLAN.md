@@ -113,7 +113,7 @@ Todas solo hacia adelante. Los nombres de los CHECK de 0001 son anónimos.
 | `0015_validaciones_pedido` | Validaciones del servidor (H-05, H-07, H-08) | Hecha |
 | `0016_movimientos_solo_internos` | Insert directo de movimientos solo `ajuste` y `merma` (H-16) | Hecha |
 | `0017_reembolsos` | Reembolsos y control de sobrepago (T-M1-18, CAM-97) | Hecha |
-| `0018_ops_orden_compra` | Ops `orden_compra.recibir`, `orden_compra.pagar` y `orden_compra.cancelar` (T-M1-19, CAM-112) | Pendiente |
+| `0018_ops_orden_compra` | Ops `orden_compra.recibir`, `orden_compra.pagar` y `orden_compra.cancelar` (T-M1-19, CAM-112) | Hecha |
 
 Endurecimiento vigente (0004 y 0014): `set search_path` fijo en todas las funciones (`detectar_duplicados_tercero` usa `public, extensions` porque `pg_trgm` vive en `extensions`); ninguna función ejecutable por `anon`, sin excepciones; `REVOKE` de tablas a `anon`.
 
@@ -191,7 +191,7 @@ Servidor: OC `borrador` → ítems → `pedida` → (si hay) recepción (los tri
 - Salida: `{orden_id, proveedor_id, estado, total, item_ids, recepcion_id, pago_ids}`. Como en 0009, `ordenes_compra.op_id` queda nulo (el manejador no recibe el `op_id`).
 - **`modalidad: "apertura"` (CAM-90, `0012_compra_apertura.sql`, RN-COM-04):** la `0012` reemplaza la función con `create or replace` (la `0008` no se edita) y añade `apertura` a `v_modalidades`. Exige recepción **total** (`E_RECEPCION`) y **no admite `pagos`** (`E_PAGO`; un trigger también rechaza cualquier pago directo). Proveedor: el genérico «Inventario inicial», existente (`proveedor_id`) o creado con `proveedor_nuevo`. No cuenta en `compras_periodo` ni genera cuenta por pagar. El resto del contrato no cambia.
 
-**Operaciones posteriores de la orden de compra (T-M1-19, CAM-112, `0018_ops_orden_compra.sql`, pendiente; D-018).** `orden_compra.registrar` crea la orden y, si se quiere, la recibe y la paga. Lo que pasa después (recibir, pagar, cancelar) tiene una op cada uno, para no escribir directo en las tablas (regla 4). Son las funciones `op_orden_compra_recibir`, `op_orden_compra_pagar` y `op_orden_compra_cancelar`, cada una con su fila en `tipos_op`, `SECURITY INVOKER` y `search_path = public, extensions` (como 0008). No necesitan `grant` (default privileges de 0014). 0018 trae sus propias validaciones y no toca `registrar`.
+**Operaciones posteriores de la orden de compra (T-M1-19, CAM-112, `0018_ops_orden_compra.sql`, hecha; D-018).** `orden_compra.registrar` crea la orden y, si se quiere, la recibe y la paga. Lo que pasa después (recibir, pagar, cancelar) tiene una op cada uno, para no escribir directo en las tablas (regla 4). Son las funciones `op_orden_compra_recibir`, `op_orden_compra_pagar` y `op_orden_compra_cancelar`, cada una con su fila en `tipos_op`, `SECURITY INVOKER` y `search_path = public, extensions` (como 0008). No necesitan `grant` (default privileges de 0014). 0018 trae sus propias validaciones y no toca `registrar`.
 
 Reglas comunes a las tres:
 - **Bloqueo.** Abren con `select … from ordenes_compra where id = … and deleted_at is null for update`. Lo ya recibido (`ordenes_compra_items.cantidad_recibida`) y lo ya pagado (suma de `pagos.valor` con `direccion = 'pago'`) se leen después de ese bloqueo. Así dos teléfonos no pueden pagar de más ni recibir doble en la misma orden.
@@ -212,7 +212,7 @@ Reglas comunes a las tres:
   - Artículo con `controla_vencimiento`: `fecha_vencimiento` obligatoria (`E_VENCIMIENTO`, RN-COM-02).
   - Lo recibido antes más esta op no supera lo pedido, sumando las filas repetidas de un mismo ítem (`E_SOBRE_RECEPCION`, RN-COM-01).
 - Lotes, stock, costo promedio y estado los fijan los triggers de 0001. La fecha de la recepción no cambia la del lote.
-- Salida: `{recepcion_id, estado, recibido: [{orden_item_id, cantidad_recibida}]}`; `estado` es el de la orden, y `recibido` lista todos sus ítems, también los de cantidad 0, en el orden en que se crearon.
+- Salida: `{recepcion_id, estado, recibido: [{orden_item_id, cantidad_recibida}]}`; `estado` es el de la orden, y `recibido` lista todos sus ítems, también los de cantidad 0, ordenados por `id`.
 
 `orden_compra.pagar` (funciona sin conexión, D-009)
 ```json
@@ -240,7 +240,7 @@ Cliente (T-M1-19):
 - La fila local de la orden y su detalle son de T-M5-02. Las ops posteriores no marcan `_pendiente` sobre la fila de la orden.
 - `sync_pull` y las vistas no cambian.
 
-Pruebas previstas (pendientes):
+Pruebas:
 - `tests/db/op_orden_compra_posterior.test.mjs` (PGlite): un caso por requisito (RF-COM-03/05/08, RN-COM-01..04), cada código de error, atomicidad, idempotencia por `aplicar_ops` y el motivo en `eventos_estado` (`estado_anterior = 'pedida'`, `estado_nuevo = 'cancelada'`).
 - `tests/integration/op_orden_compra_posterior.test.mjs` (Supabase local, dos conexiones): dos `pagar` concurrentes que juntos superan el total dan una sola `E_PAGO`; dos `recibir` concurrentes que superan lo pedido dan una sola `E_SOBRE_RECEPCION`; `sync_pull` devuelve la orden con sus recepciones y pagos nuevos, y la cancelada.
 

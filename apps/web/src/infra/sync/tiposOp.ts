@@ -1,5 +1,5 @@
 // Registro de tipos de operación del cliente: validación Zod del payload (PLAN §4.3) y si admiten offline.
-// Offline solo para compras, proveedores, gastos y adjuntos (D-009, regla 6). El servidor revalida todo: esto
+// Offline solo para compras (incluso recibirlas o pagarlas después), proveedores, gastos y adjuntos (D-009, regla 6, D-018). El servidor revalida todo: esto
 // solo evita enviar basura y da mensajes rápidos.
 import { z } from 'zod'
 
@@ -27,6 +27,19 @@ const ordenCompra = z
   .refine((d) => Boolean(d.orden.proveedor_id) !== Boolean(d.proveedor_nuevo), {
     message: 'Indica el proveedor existente o uno nuevo (solo uno)',
   })
+
+// Ops posteriores de la orden de compra (D-018). El servidor revalida estado, totales y bloqueos.
+const recibirOrden = z.looseObject({
+  orden_id: texto,
+  recepcion: z.looseObject({
+    items: z.array(z.looseObject({ orden_item_id: texto, cantidad: z.number().positive() })).min(1),
+  }),
+})
+const pagarOrden = z.looseObject({
+  orden_id: texto,
+  pagos: z.array(z.looseObject({ valor: z.number().positive() })).min(1),
+})
+const cancelarOrden = z.looseObject({ orden_id: texto, motivo: texto })
 
 const gasto = z.looseObject({
   id: z.string().optional(),
@@ -59,11 +72,14 @@ export interface DefTipo {
 
 export const TIPOS_OP: Record<string, DefTipo> = {
   'orden_compra.registrar': { admiteOffline: true, schema: ordenCompra },
+  'orden_compra.recibir': { admiteOffline: true, schema: recibirOrden },
+  'orden_compra.pagar': { admiteOffline: true, schema: pagarOrden },
   'tercero.crear': { admiteOffline: true, schema: tercero },
   'gasto.registrar': { admiteOffline: true, schema: gasto },
   'adjunto.vincular': { admiteOffline: true, schema: adjunto },
   // Solo con conexión (D-009): se validan igual, pero nunca se encolan.
   'pedido_venta.crear': { admiteOffline: false, schema: pedidoVenta },
+  'orden_compra.cancelar': { admiteOffline: false, schema: cancelarOrden },
 }
 
 /** Tablas locales que admiten la marca `_pendiente`. */

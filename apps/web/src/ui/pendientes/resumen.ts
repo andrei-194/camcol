@@ -41,6 +41,12 @@ export async function resumirOp(db: CaminoDB, op: OpOutbox): Promise<string> {
       }
       return ['Compra' + (proveedor ? ` a ${proveedor}` : ''), detalle, formatCOP(total)].join(' · ')
     }
+    case 'orden_compra.recibir':
+      return 'Recibir compra'
+    case 'orden_compra.pagar':
+      return 'Pagar compra'
+    case 'orden_compra.cancelar':
+      return 'Cancelar compra'
     case 'gasto.registrar':
       return ['Gasto', String(d['categoria'] ?? ''), formatCOP(num(d['valor']))].join(' · ')
     case 'tercero.crear': {
