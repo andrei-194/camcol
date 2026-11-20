@@ -120,12 +120,12 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 ### 7.5 Compras (COM)
 - **RF-COM-01** Crear OC con: proveedor (buscar o crear), modalidad (`inmediata` | `encargo` | `apertura`, esta última solo para el inventario inicial, RN-COM-04), ítems (artículo, cantidad, costo unitario; opcional unidad/cantidad de origen), fecha esperada (encargo), notas.
 - **RF-COM-02** **Compra inmediata (flujo de campo):** una sola operación que crea la OC en `pedida`, registra la **recepción total** y el **pago**. Debe poder hacerse **offline**.
-- **RF-COM-03** **Encargo:** OC `pedida` con fecha esperada; la recepción (parcial o total) se registra después. Offline permitido.
+- **RF-COM-03** **Encargo:** OC `pedida` con fecha esperada; la recepción (parcial o total) se registra después con la op `orden_compra.recibir`. Offline permitido.
 - **RF-COM-04** Recepción: por ítem, cantidad, **lote** y **fecha de vencimiento** (obligatoria si el artículo la exige). Suma stock y recalcula costo promedio.
-- **RF-COM-05** Pagos a proveedor: efectivo/Nequi/Daviplata/transferencia; opcional foto de soporte y qué socio puso el dinero. Contado hoy; el modelo soporta saldo y vencimiento.
+- **RF-COM-05** Pagos a proveedor: efectivo/Nequi/Daviplata/transferencia; opcional foto de soporte y qué socio puso el dinero. Contado hoy; el modelo soporta saldo y vencimiento. Un pago posterior (el saldo de un encargo, por ejemplo) se registra con `orden_compra.pagar`; offline permitido; no puede superar el total.
 - **RF-COM-06** **Necesidades de compra:** vista agrupada por proveedor con el faltante de pedidos confirmados; acción **"Crear OC desde necesidades"** que precarga ítems y cantidades.
 - **RF-COM-07** Comprobante de compra (PDF) para el proveedor/campesino; compartible por WhatsApp.
-- **RF-COM-08** Cancelar OC solo antes de recibir (`borrador`/`pedida`).
+- **RF-COM-08** Cancelar OC solo antes de recibir (`borrador`/`pedida` sin recepciones), con motivo obligatorio, con la op `orden_compra.cancelar`. **Solo con conexión.** Una orden con pagos no se cancela (no hay reembolso a proveedores en el MVP).
 
 ### 7.6 Inventario (INV)
 - **RF-INV-01** Pantalla de stock por artículo: físico, comprometido, en camino, disponible para prometer, faltante, costo promedio.
@@ -261,6 +261,8 @@ borrador ──► pedida ──► recibida_parcial ──► recibida
 | Crear cliente | **No** | Requiere conexión |
 | Crear PV | **No** | Requiere conexión (D-009) |
 | Crear compra inmediata o encargo (con recepción y pago) | Sí | Pendiente; las entradas suman al sincronizar |
+| Recibir (parcial o total) un encargo o pagar una compra ya registrada | Sí | Pendiente; se aplica **después** de la orden en la cola |
+| Cancelar una orden de compra | **No** | Requiere servidor |
 | Registrar gasto | Sí | |
 | Confirmar/finalizar/cancelar/devolver PV | **No** | Requiere servidor |
 | Registrar cobro o reembolso | **No** | Requiere servidor (D-009) |
@@ -282,7 +284,7 @@ Más tarde: banner "Tienes N sin subir (el más viejo: hace X)" → Pendientes �
 ```
 
 ### 10.3 Operaciones del MVP
-`tercero.crear` · `pedido_venta.crear` (incluye cliente nuevo opcional + ítems; solo con conexión, nunca se encola) · `orden_compra.registrar` (incluye proveedor nuevo opcional + ítems + recepción opcional + pagos opcionales) · `gasto.registrar` · `adjunto.vincular` · `pago.reembolsar` (solo con conexión, nunca se encola). Contratos JSON en `PLAN.md` §4.3.
+`tercero.crear` · `pedido_venta.crear` (incluye cliente nuevo opcional + ítems; solo con conexión, nunca se encola) · `orden_compra.registrar` (incluye proveedor nuevo opcional + ítems + recepción opcional + pagos opcionales) · `orden_compra.recibir` · `orden_compra.pagar` · `orden_compra.cancelar` (solo con conexión, nunca se encola) · `gasto.registrar` · `adjunto.vincular` · `pago.reembolsar` (solo con conexión, nunca se encola). Contratos JSON en `PLAN.md` §4.3.
 
 ### 10.4 Conflictos y casos borde
 - **Doble envío por respuesta perdida:** idempotencia por `op_id` (RF-SYN-05).

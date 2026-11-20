@@ -449,3 +449,11 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
   - **Fila local con revisión.** Si el proveedor nuevo se parece a uno existente, la op queda en `revision` con sus filas ⏳ (la orden y el proveedor provisional). Al resolverse con «usar el existente», `completar` borra el proveedor provisional y reapunta la orden al existente; con «crear igual» solo quita la marca. Esto corrige también a `tercero.crear`, que dejaba un tercero fantasma desde T-M3-01.
   - **Fila local de la orden** con la forma de `sync_pull`: ítems con `cantidad_recibida`, `recepciones` con sus ítems y pagos, para el detalle de la compra (T-M5-02).
   - **Datos que cambian.** Un proveedor o artículo elegido que desaparece o deja de estar activo se frena en pantalla con un mensaje claro; si no se puede leer el catálogo o los proveedores, se avisa.
+
+## D-018 · Operaciones posteriores de la orden de compra — 2026-11-20
+
+- **Hallazgo (al empezar T-M5-02, CAM-62):** el servidor solo tenía `orden_compra.registrar`. Recibir después un encargo, pagar su saldo y cancelar una orden no tenían operación, aunque RF-COM-03 promete la recepción posterior sin conexión y la 0008 decía que «el pago posterior de un encargo aún no tiene op propia». La RLS `solo_miembros` permitiría escribir directo en `recepciones`, `pagos` y `ordenes_compra`, pero eso rompe la regla 4 (una sola ruta de escritura, también sin señal).
+- **Decisión:** tres operaciones nuevas, con su migración `0018` (T-M1-19, CAM-112): `orden_compra.recibir` y `orden_compra.pagar` funcionan sin conexión (son parte de «la compra» de D-009); `orden_compra.cancelar` solo con conexión, con motivo, y solo sin recepciones ni pagos. Contratos en `PLAN.md` §4.3.
+- **Pagos y cancelación:** el pago puede dejar saldo (el modelo lo soporta; no hay UI de crédito, D-005) pero nunca superar el total. Una orden con pagos no se cancela: no hay reembolso a proveedores en el MVP.
+- **Orden de construcción:** T-M1-19 (servidor) antes de T-M5-02 (lista y detalle de compras).
+
