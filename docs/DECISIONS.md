@@ -453,12 +453,17 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 ## D-018 · Operaciones posteriores de la orden de compra — 2026-11-20
 
 - **Hallazgo (al empezar T-M5-02, CAM-62):** el servidor solo tenía `orden_compra.registrar`. Recibir después un encargo, pagar y cancelar no tenían operación, aunque RF-COM-03 promete la recepción posterior sin conexión. Escribir directo en las tablas rompe la regla 4 (una sola ruta de escritura).
-- **Decisión:** tres operaciones, con la migración `0018` (T-M1-19, CAM-112). `recibir` y `pagar` funcionan sin conexión (son parte de «la compra» de D-009); `cancelar` solo con conexión. Contratos en `PLAN.md` §4.3.
-- **Reglas simples, elegidas por KISS tras la revisión EGM** (`docs/revisiones/spec/CAM-112-consolidated_review_report.md`):
-  - Se recibe una orden `pedida` o `recibida_parcial`. Se paga cualquiera que no esté cancelada, sin pasar del total; puede quedar saldo (el modelo ya lo soporta, como en `registrar`).
-  - Se cancela solo una `pedida`, con motivo. Si había un anticipo, los pagos se quedan: el dinero ya salió. Así un encargo no entregado se puede cerrar siempre.
+- **Decisión:** tres operaciones, con la migración `0018` (T-M1-19, CAM-112). `recibir` y `pagar` funcionan sin conexión (son parte de «la compra» de D-009); `cancelar` requiere conexión. Contratos en `PLAN.md` §4.3.
+- **Reglas simples, elegidas por KISS tras la revisión EGM** (`docs/revisiones/spec/CAM-112-*`):
+  - Se recibe una orden `pedida` o `recibida_parcial`.
+  - Se paga toda orden no cancelada y que no sea de apertura, sin pasar del total. Puede quedar saldo (el modelo ya lo soporta, como en `registrar`).
+  - Se cancela solo una `pedida`, con motivo. Los pagos ya registrados se quedan: el dinero salió. Así un encargo sin recibir se puede cancelar aunque tenga pagos.
   - Las tres bloquean la orden (`for update`) antes de validar: dos teléfonos no pueden pagar de más ni recibir doble.
-  - La fecha es la del hecho: la manda el cliente; si falta, hoy en Bogotá.
-- **Fuera de alcance, queda anotado:** (1) un anticipo a una orden cancelada no aparece en `v_cuentas_por_pagar` ni en `resumen_periodo` (ya pasa con los encargos pagados al crearlos); (2) un encargo recibido a medias que nunca se completa sigue contando como «en camino» (hace falta una forma de cerrarlo: ticket aparte); (3) el código de lote usa 4 caracteres del id (defecto previo de 0001: ticket aparte); (4) la validación de recepción y pago está duplicada entre 0008, 0012 y 0018 (deuda consciente: no se refactoriza `registrar` aquí).
-- **Carrera entre dispositivos:** si un teléfono sin señal recibe o paga una orden que otro socio cancela, al subir recibe `E_ESTADO`. Se resuelve a mano: descartar la op y registrar el hecho de otra forma. T-M5-02 evita el caso común: no ofrece «Cancelar» si la orden tiene operaciones pendientes en ese teléfono.
+  - La fecha es la del hecho: la manda el cliente (`AAAA-MM-DD` de Bogotá, patrón de 0017); si falta, `now()`.
+- **Fuera de alcance, anotado:**
+  - Los pagos de una orden cancelada, o aún `pedida`, no aparecen en `v_cuentas_por_pagar` ni en `resumen_periodo`, que solo cuentan órdenes recibidas. Ya ocurre con los encargos con anticipo creados por `registrar`.
+  - Un encargo recibido a medias que nunca se completa sigue contando como «en camino». Hace falta una forma de cerrarlo (otro ticket).
+  - El código de lote usa 4 caracteres del id y la fecha de subida (defecto previo de 0001; otro ticket).
+  - La validación de recepción y pago está repetida en 0008, 0012 y 0018: se acepta para no tocar `registrar` en esta tarea.
+- **Carrera entre dispositivos:** si un teléfono sin señal recibe o paga una orden que otro socio canceló, al subir el servidor responde `E_ESTADO`. Se resuelve así: descartar la op en Pendientes y, si la mercancía llegó, registrar una compra nueva. T-M5-02 evita el caso común: no ofrece «Cancelar» si la orden tiene operaciones pendientes en ese teléfono.
 - **Orden de construcción:** T-M1-19 (servidor) antes de T-M5-02 (lista y detalle de compras).

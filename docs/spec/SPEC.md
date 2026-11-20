@@ -66,7 +66,7 @@ Factura electrónica DIAN · automatización/API de WhatsApp · checkout de cami
 | D7 | Precios de venta = los de la web (lista pública). Debe soportar listas por cliente y **precio escalonado por cantidad** + descuentos. | Cerrada |
 | D8 | **No** están obligados a facturar electrónicamente hoy; deben dejar el modelo listo. Documento interno enviado por WhatsApp. | Cerrada |
 | D9 | Escritura **online-first**: con conexión todo va directo a Supabase. Sin conexión se guarda local y **solo el usuario decide sincronizar**. | Cerrada |
-| D10 | Offline **solo para tres cosas**: registrar una **compra** (con su recepción y pago, y proveedor nuevo si hace falta), crear un **proveedor** y registrar un **gasto**. Todo lo demás (pedidos, cobros, cambios de estado, clientes, facturar, anular y editar maestros) requiere conexión. | Cerrada (revisada 2026-11-17, D-009) |
+| D10 | Offline **solo para tres cosas**: registrar una **compra** (con su recepción y pago, y proveedor nuevo si hace falta; y recibirla o pagarla después), crear un **proveedor** y registrar un **gasto**. Todo lo demás (pedidos, cobros, cambios de estado, clientes, facturar, anular y editar maestros) requiere conexión. | Cerrada (revisada 2026-11-17, D-009) |
 | D14 | **Catálogo y precios** según `docs/negocio/catalogo.md`: crema de cacao $22.000; pastillas de chocolate se venden y se inventarían; la presentación de 5 lb es un artículo con stock propio; grano o molido se anota en las notas del pedido. | Cerrada (2026-11-17) |
 | D12 | **WhatsApp es asunto de la web.** El sitio arma el mensaje y la conversación ocurre fuera de la PWA; la PWA no integra, lee ni automatiza WhatsApp. Solo comparte documentos con la hoja de compartir del sistema (RF-DOC-06). | Cerrada (2026-11-17) |
 | D13 | Se **vende y se compra de contado y en su totalidad**. No hay crédito a clientes ni a proveedores. | Cerrada (2026-11-17) |
@@ -122,10 +122,10 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RF-COM-02** **Compra inmediata (flujo de campo):** una sola operación que crea la OC en `pedida`, registra la **recepción total** y el **pago**. Debe poder hacerse **offline**.
 - **RF-COM-03** **Encargo:** OC `pedida` con fecha esperada; la recepción (parcial o total) se registra después con la op `orden_compra.recibir`. Offline permitido.
 - **RF-COM-04** Recepción: por ítem, cantidad, **lote** y **fecha de vencimiento** (obligatoria si el artículo la exige). Suma stock y recalcula costo promedio.
-- **RF-COM-05** Pagos a proveedor: efectivo/Nequi/Daviplata/transferencia; opcional foto de soporte y qué socio puso el dinero. Contado hoy; el modelo soporta saldo y vencimiento. Un pago posterior (el saldo de un encargo, por ejemplo) se registra con `orden_compra.pagar`; offline permitido; no puede superar el total.
+- **RF-COM-05** Pagos a proveedor: efectivo/Nequi/Daviplata/transferencia; opcional foto de soporte y qué socio puso el dinero. Contado hoy; el modelo soporta saldo y fecha límite de pago. Un pago posterior (el saldo de un encargo, por ejemplo) se registra con `orden_compra.pagar`; offline permitido; no puede superar el total.
 - **RF-COM-06** **Necesidades de compra:** vista agrupada por proveedor con el faltante de pedidos confirmados; acción **"Crear OC desde necesidades"** que precarga ítems y cantidades.
 - **RF-COM-07** Comprobante de compra (PDF) para el proveedor/campesino; compartible por WhatsApp.
-- **RF-COM-08** Cancelar OC solo antes de recibir (estado `pedida`), con motivo obligatorio, con la op `orden_compra.cancelar`. **Solo con conexión.** Si ya tenía un anticipo, los pagos se conservan: el dinero salió y queda registrado.
+- **RF-COM-08** Cancelar OC solo en estado `pedida` (sin recepciones), con motivo obligatorio, con la op `orden_compra.cancelar`. Requiere conexión. Los pagos ya registrados se conservan: el dinero salió y queda registrado.
 
 ### 7.6 Inventario (INV)
 - **RF-INV-01** Pantalla de stock por artículo: físico, comprometido, en camino, disponible para prometer, faltante, costo promedio.
@@ -261,8 +261,8 @@ borrador ──► pedida ──► recibida_parcial ──► recibida
 | Crear cliente | **No** | Requiere conexión |
 | Crear PV | **No** | Requiere conexión (D-009) |
 | Crear compra inmediata o encargo (con recepción y pago) | Sí | Pendiente; las entradas suman al sincronizar |
-| Recibir (parcial o total) un encargo o pagar una compra ya registrada | Sí | Pendiente; se aplica **después** de la orden en la cola |
-| Cancelar una orden de compra | **No** | Requiere servidor |
+| Recibir (parcial o total) o pagar una orden de compra ya registrada | Sí | Pendiente; se aplica después de la orden en la cola |
+| Cancelar una orden de compra | **No** | Requiere conexión |
 | Registrar gasto | Sí | |
 | Confirmar/finalizar/cancelar/devolver PV | **No** | Requiere servidor |
 | Registrar cobro o reembolso | **No** | Requiere servidor (D-009) |
@@ -284,7 +284,7 @@ Más tarde: banner "Tienes N sin subir (el más viejo: hace X)" → Pendientes �
 ```
 
 ### 10.3 Operaciones del MVP
-`tercero.crear` · `pedido_venta.crear` (incluye cliente nuevo opcional + ítems; solo con conexión, nunca se encola) · `orden_compra.registrar` (incluye proveedor nuevo opcional + ítems + recepción opcional + pagos opcionales) · `orden_compra.recibir` · `orden_compra.pagar` · `orden_compra.cancelar` (solo con conexión, nunca se encola) · `gasto.registrar` · `adjunto.vincular` · `pago.reembolsar` (solo con conexión, nunca se encola). Contratos JSON en `PLAN.md` §4.3.
+`tercero.crear` · `pedido_venta.crear` (incluye cliente nuevo opcional + ítems; solo con conexión, nunca se encola) · `orden_compra.registrar` (incluye proveedor nuevo opcional + ítems + recepción opcional + pagos opcionales) · `orden_compra.recibir` · `orden_compra.pagar` · `orden_compra.cancelar` (requiere conexión) · `gasto.registrar` · `adjunto.vincular` · `pago.reembolsar` (solo con conexión, nunca se encola). Contratos JSON en `PLAN.md` §4.3.
 
 ### 10.4 Conflictos y casos borde
 - **Doble envío por respuesta perdida:** idempotencia por `op_id` (RF-SYN-05).

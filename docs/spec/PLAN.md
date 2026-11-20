@@ -191,42 +191,58 @@ Servidor: OC `borrador` → ítems → `pedida` → (si hay) recepción (los tri
 - Salida: `{orden_id, proveedor_id, estado, total, item_ids, recepcion_id, pago_ids}`. Como en 0009, `ordenes_compra.op_id` queda nulo (el manejador no recibe el `op_id`).
 - **`modalidad: "apertura"` (CAM-90, `0012_compra_apertura.sql`, RN-COM-04):** la `0012` reemplaza la función con `create or replace` (la `0008` no se edita) y añade `apertura` a `v_modalidades`. Exige recepción **total** (`E_RECEPCION`) y **no admite `pagos`** (`E_PAGO`; un trigger también rechaza cualquier pago directo). Proveedor: el genérico «Inventario inicial», existente (`proveedor_id`) o creado con `proveedor_nuevo`. No cuenta en `compras_periodo` ni genera cuenta por pagar. El resto del contrato no cambia.
 
-**Operaciones posteriores de la orden de compra (T-M1-19, CAM-112, `0018_ops_orden_compra.sql`, pendiente; D-018).** `orden_compra.registrar` crea la orden y, si se quiere, la recibe y la paga. Lo que pasa después (recibir un encargo, pagar, cancelar) tiene una op cada uno, para no escribir directo en las tablas (regla 4). Son las funciones `op_orden_compra_recibir`, `op_orden_compra_pagar` y `op_orden_compra_cancelar`, cada una con su fila en `tipos_op`, `SECURITY INVOKER` y `search_path = public, extensions` (como 0008). 0018 trae sus propias validaciones y no toca `registrar`.
+**Operaciones posteriores de la orden de compra (T-M1-19, CAM-112, `0018_ops_orden_compra.sql`, pendiente; D-018).** `orden_compra.registrar` crea la orden y, si se quiere, la recibe y la paga. Lo que pasa después (recibir, pagar, cancelar) tiene una op cada uno, para no escribir directo en las tablas (regla 4). Son las funciones `op_orden_compra_recibir`, `op_orden_compra_pagar` y `op_orden_compra_cancelar`, cada una con su fila en `tipos_op`, `SECURITY INVOKER` y `search_path = public, extensions` (como 0008). No necesitan `grant` (default privileges de 0014). 0018 trae sus propias validaciones y no toca `registrar`.
 
 Reglas comunes a las tres:
-- **Bloqueo.** Abren con `select … from ordenes_compra where id = … and deleted_at is null for update`. Lo ya recibido (`ordenes_compra_items.cantidad_recibida`) y lo ya pagado (suma de `pagos.valor` con `direccion = 'pago'`) se leen después de ese bloqueo. Así dos teléfonos no pueden pagar de más ni recibir doble.
-- **Orden de las validaciones** (el manejador valida antes que los triggers, porque los mensajes de estos no llevan código): la orden existe (`E_REF`) → estado (`E_ESTADO`, código nuevo para compras) → campos (`DATOS_INVALIDOS`, `E_FECHA`, `E_REF`) → `E_VENCIMIENTO` → `E_SOBRE_RECEPCION` o `E_PAGO`.
-- **Fecha** (`date`): el cliente manda la del hecho; si falta, hoy en Bogotá; no puede ser posterior a mañana (`E_FECHA`).
-- **Idempotencia:** la da `sync_ops`. Las filas nuevas dejan `op_id` nulo (como 0009). Un `id` repetido da `E_DUPLICADO` y detiene la cola.
+- **Bloqueo.** Abren con `select … from ordenes_compra where id = … and deleted_at is null for update`. Lo ya recibido (`ordenes_compra_items.cantidad_recibida`) y lo ya pagado (suma de `pagos.valor` con `direccion = 'pago'`) se leen después de ese bloqueo. Así dos teléfonos no pueden pagar de más ni recibir doble en la misma orden.
+- **Orden de las validaciones.** La función valida antes que los triggers, porque los mensajes de estos no llevan código: `orden_id` ausente o que no es uuid (`DATOS_INVALIDOS`) → la orden existe (`E_REF`) → estado (`E_ESTADO`, que ya existe en ventas) → regla de apertura de `pagar` (`E_PAGO`) → campos (`DATOS_INVALIDOS`, `E_FECHA`, `E_REF`) → `E_VENCIMIENTO` → `E_SOBRE_RECEPCION` o `E_PAGO` por exceso.
+- **Fecha** (`recepcion.fecha`, `pagos[].fecha`; no aplica a `cancelar`). Sigue el patrón de 0017, no el de 0008: el cliente manda el día del hecho como `AAAA-MM-DD` de Bogotá; la columna sigue siendo `timestamptz` y se guarda la medianoche de Bogotá de ese día. Si falta, se usa `now()`. Un día posterior a mañana (Bogotá) da `E_FECHA`. Una fecha anterior a la de la orden es válida. Sin conexión el cliente debe mandarla siempre; si no, queda la hora de subida.
+- **Ids.** Los `id` de recepción, de sus ítems y de pagos son opcionales; si faltan, el servidor los genera y los devuelve.
+- **Idempotencia.** La resuelve `aplicar_ops` por `op_id`. Las filas nuevas dejan `op_id` nulo (como 0009). Un `id` repetido da `E_DUPLICADO` y detiene la cola.
 
 `orden_compra.recibir` (funciona sin conexión, D-009)
 ```json
 { "orden_id": "uuid",
   "recepcion": { "id","fecha","notas","items":[ { "id","orden_item_id","cantidad","lote_codigo","fecha_vencimiento" } ] } }
 ```
-- Estado `pedida` o `recibida_parcial`; otro estado, `E_ESTADO`. La compra de apertura nace `recibida`, así que cae aquí.
-- `items` no vacío y `cantidad > 0` (`DATOS_INVALIDOS`); cada fila apunta a un ítem de esta orden (`E_REF`); artículo con `controla_vencimiento` sin `fecha_vencimiento` (`E_VENCIMIENTO`, RN-COM-02); lo recibido antes, más esta op, no supera lo pedido, sumando las filas repetidas de un mismo ítem (`E_SOBRE_RECEPCION`, RN-COM-01, [E8]).
-- Lotes, stock, costo promedio y estado los fijan los triggers de 0001. Salida: `{recepcion_id, estado, recibido: [{orden_item_id, cantidad_recibida}]}`, con el acumulado de todos los ítems de la orden.
+- Estado `pedida` o `recibida_parcial`; cualquier otro, `E_ESTADO`. Una compra de apertura nace `recibida`, así que `recibir` la rechaza con `E_ESTADO`.
+- Validaciones de los campos:
+  - `items` no vacío y `cantidad > 0` (`DATOS_INVALIDOS`).
+  - `orden_item_id` presente (`DATOS_INVALIDOS`) y de esta orden (`E_REF`).
+  - Artículo con `controla_vencimiento`: `fecha_vencimiento` obligatoria (`E_VENCIMIENTO`, RN-COM-02).
+  - Lo recibido antes más esta op no supera lo pedido, sumando las filas repetidas de un mismo ítem (`E_SOBRE_RECEPCION`, RN-COM-01).
+- Lotes, stock, costo promedio y estado los fijan los triggers de 0001. La fecha de la recepción no cambia la del lote.
+- Salida: `{recepcion_id, estado, recibido: [{orden_item_id, cantidad_recibida}]}`; `estado` es el de la orden, y `recibido` lista todos sus ítems, también los de cantidad 0, en el orden en que se crearon.
 
 `orden_compra.pagar` (funciona sin conexión, D-009)
 ```json
 { "orden_id": "uuid",
   "pagos": [ { "id","medio","valor","fecha","referencia","pagado_por" } ] }
 ```
-- Estado distinto de `cancelada` (`E_ESTADO`). La apertura no admite pagos: `E_PAGO: una compra de apertura no admite pagos (RN-COM-04)`, como 0012.
-- `pagos` no vacío, `valor > 0`, `medio` válido (`DATOS_INVALIDOS`); `pagado_por`, si viene, es socio (`E_REF`).
-- Lo ya pagado más esta op no supera el `total` de la orden (`E_PAGO`). Pagar menos está permitido: queda saldo (D-018). Salida: `{pago_ids, pagado, saldo, estado}`, con `saldo = total − pagado`.
+- Estado permitido: cualquiera salvo `cancelada` (`E_ESTADO`). Una compra de apertura no admite pagos: `E_PAGO: una compra de apertura no admite pagos (RN-COM-04)`, como 0012.
+- Validaciones de los campos: `pagos` no vacío, `valor > 0` y `medio` válido (`DATOS_INVALIDOS`); `pagado_por`, si viene, es socio (`E_REF`). Lo ya pagado más esta op no supera el `total` de la orden (`E_PAGO`); el `valor` se compara tal cual, como en `registrar`.
+- Pagar menos que el total está permitido: queda saldo (D-018).
+- Salida: `{pago_ids, pagado, saldo, estado}`; `pagado` es el acumulado de la orden, `saldo = total − pagado` y `estado` es el de la orden, que `pagar` no cambia.
 
-`orden_compra.cancelar` (solo con conexión)
+`orden_compra.cancelar` (requiere conexión)
 ```json
 { "orden_id": "uuid", "motivo": "texto" }
 ```
-- Estado `pedida`; otro estado, `E_ESTADO` (también una orden ya cancelada). `motivo` con texto tras `btrim` (`DATOS_INVALIDOS`).
-- Los pagos que ya existan **no se tocan**: el dinero ya salió y queda registrado. El motivo lo guarda `trg_oc_estado` en `eventos_estado` (`entidad = 'orden_compra'`), no en `motivo_estado`. Salida: `{orden_id, estado: 'cancelada'}`.
+- Estado `pedida` (sin recepciones); cualquier otro, también una ya cancelada, `E_ESTADO`.
+- `motivo` es texto y queda con contenido tras `btrim` (`DATOS_INVALIDOS`).
+- La función hace un solo `update … set estado = 'cancelada', motivo_estado = <motivo>`. `trg_oc_estado` copia el motivo a `eventos_estado` (`entidad = 'orden_compra'`) y deja `motivo_estado` en nulo.
+- Los pagos ya registrados no se tocan: el dinero ya salió. Salida: `{orden_id, estado: 'cancelada'}`.
 
-Cliente (T-M1-19): tres entradas en `TIPOS_OP` (`recibir` y `pagar` con `admiteOffline: true`, `cancelar` con `false`), sus casos en `resumirOp`, y actualizar el comentario de `tiposOp.ts` y AGENTS.md (regla 6). La fila local de la orden y su detalle son de T-M5-02: las ops posteriores no deben marcar `_pendiente` sobre la fila de la orden. `sync_pull` y las vistas no cambian.
+Cliente (T-M1-19):
+- Tres entradas en `TIPOS_OP` (`apps/web/src/infra/sync/tiposOp.ts`), con `schema` Zod mínimo: `recibir` (`orden_id`; `recepcion.items` con `.min(1)`), `pagar` (`orden_id`; `pagos` con `.min(1)` y `valor` positivo) y `cancelar` (`orden_id`; `motivo` no vacío). `recibir` y `pagar` con `admiteOffline: true`; `cancelar` con `false`.
+- Casos en `resumirOp` (`ui/pendientes/resumen.ts`), una línea por op: «Recibir compra», «Pagar compra» y «Cancelar compra».
+- Actualizar el comentario de `tiposOp.ts` y la regla 6 de AGENTS.md: la compra incluye recibir y pagar después.
+- La fila local de la orden y su detalle son de T-M5-02. Las ops posteriores no marcan `_pendiente` sobre la fila de la orden.
+- `sync_pull` y las vistas no cambian.
 
-Pruebas previstas (pendientes): `tests/db/op_orden_compra_posterior.test.mjs`, con un caso por requisito (RF-COM-03/05/08, RN-COM-01..04, [E8]), atomicidad, idempotencia por `aplicar_ops`, y una prueba de dos sesiones sobre el bloqueo; y la integración con `sync_pull` en `tests/integration/`.
+Pruebas previstas (pendientes):
+- `tests/db/op_orden_compra_posterior.test.mjs` (PGlite): un caso por requisito (RF-COM-03/05/08, RN-COM-01..04), cada código de error, atomicidad, idempotencia por `aplicar_ops` y el motivo en `eventos_estado` (`estado_anterior = 'pedida'`, `estado_nuevo = 'cancelada'`).
+- `tests/integration/op_orden_compra_posterior.test.mjs` (Supabase local, dos conexiones): dos `pagar` concurrentes que juntos superan el total dan una sola `E_PAGO`; dos `recibir` concurrentes que superan lo pedido dan una sola `E_SOBRE_RECEPCION`; `sync_pull` devuelve la orden con sus recepciones y pagos nuevos, y la cancelada.
 
 `gasto.registrar` → `{ id?, fecha?, categoria, concepto?, valor, orden_compra_id?, pedido_venta_id?, pagado_por? }`
 
