@@ -125,7 +125,7 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RF-COM-05** Pagos a proveedor: efectivo/Nequi/Daviplata/transferencia; opcional foto de soporte y qué socio puso el dinero. Contado hoy; el modelo soporta saldo y vencimiento. Un pago posterior (el saldo de un encargo, por ejemplo) se registra con `orden_compra.pagar`; offline permitido; no puede superar el total.
 - **RF-COM-06** **Necesidades de compra:** vista agrupada por proveedor con el faltante de pedidos confirmados; acción **"Crear OC desde necesidades"** que precarga ítems y cantidades.
 - **RF-COM-07** Comprobante de compra (PDF) para el proveedor/campesino; compartible por WhatsApp.
-- **RF-COM-08** Cancelar OC solo antes de recibir (`borrador`/`pedida` sin recepciones), con motivo obligatorio, con la op `orden_compra.cancelar`. **Solo con conexión.** Una orden con pagos no se cancela (no hay reembolso a proveedores en el MVP).
+- **RF-COM-08** Cancelar OC solo antes de recibir (estado `pedida`), con motivo obligatorio, con la op `orden_compra.cancelar`. **Solo con conexión.** Si ya tenía un anticipo, los pagos se conservan: el dinero salió y queda registrado.
 
 ### 7.6 Inventario (INV)
 - **RF-INV-01** Pantalla de stock por artículo: físico, comprometido, en camino, disponible para prometer, faltante, costo promedio.

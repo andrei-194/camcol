@@ -452,8 +452,13 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 
 ## D-018 · Operaciones posteriores de la orden de compra — 2026-11-20
 
-- **Hallazgo (al empezar T-M5-02, CAM-62):** el servidor solo tenía `orden_compra.registrar`. Recibir después un encargo, pagar su saldo y cancelar una orden no tenían operación, aunque RF-COM-03 promete la recepción posterior sin conexión y la 0008 decía que «el pago posterior de un encargo aún no tiene op propia». La RLS `solo_miembros` permitiría escribir directo en `recepciones`, `pagos` y `ordenes_compra`, pero eso rompe la regla 4 (una sola ruta de escritura, también sin señal).
-- **Decisión:** tres operaciones nuevas, con su migración `0018` (T-M1-19, CAM-112): `orden_compra.recibir` y `orden_compra.pagar` funcionan sin conexión (son parte de «la compra» de D-009); `orden_compra.cancelar` solo con conexión, con motivo, y solo sin recepciones ni pagos. Contratos en `PLAN.md` §4.3.
-- **Pagos y cancelación:** el pago puede dejar saldo (el modelo lo soporta; no hay UI de crédito, D-005) pero nunca superar el total. Una orden con pagos no se cancela: no hay reembolso a proveedores en el MVP.
+- **Hallazgo (al empezar T-M5-02, CAM-62):** el servidor solo tenía `orden_compra.registrar`. Recibir después un encargo, pagar y cancelar no tenían operación, aunque RF-COM-03 promete la recepción posterior sin conexión. Escribir directo en las tablas rompe la regla 4 (una sola ruta de escritura).
+- **Decisión:** tres operaciones, con la migración `0018` (T-M1-19, CAM-112). `recibir` y `pagar` funcionan sin conexión (son parte de «la compra» de D-009); `cancelar` solo con conexión. Contratos en `PLAN.md` §4.3.
+- **Reglas simples, elegidas por KISS tras la revisión EGM** (`docs/revisiones/spec/CAM-112-consolidated_review_report.md`):
+  - Se recibe una orden `pedida` o `recibida_parcial`. Se paga cualquiera que no esté cancelada, sin pasar del total; puede quedar saldo (el modelo ya lo soporta, como en `registrar`).
+  - Se cancela solo una `pedida`, con motivo. Si había un anticipo, los pagos se quedan: el dinero ya salió. Así un encargo no entregado se puede cerrar siempre.
+  - Las tres bloquean la orden (`for update`) antes de validar: dos teléfonos no pueden pagar de más ni recibir doble.
+  - La fecha es la del hecho: la manda el cliente; si falta, hoy en Bogotá.
+- **Fuera de alcance, queda anotado:** (1) un anticipo a una orden cancelada no aparece en `v_cuentas_por_pagar` ni en `resumen_periodo` (ya pasa con los encargos pagados al crearlos); (2) un encargo recibido a medias que nunca se completa sigue contando como «en camino» (hace falta una forma de cerrarlo: ticket aparte); (3) el código de lote usa 4 caracteres del id (defecto previo de 0001: ticket aparte); (4) la validación de recepción y pago está duplicada entre 0008, 0012 y 0018 (deuda consciente: no se refactoriza `registrar` aquí).
+- **Carrera entre dispositivos:** si un teléfono sin señal recibe o paga una orden que otro socio cancela, al subir recibe `E_ESTADO`. Se resuelve a mano: descartar la op y registrar el hecho de otra forma. T-M5-02 evita el caso común: no ofrece «Cancelar» si la orden tiene operaciones pendientes en ese teléfono.
 - **Orden de construcción:** T-M1-19 (servidor) antes de T-M5-02 (lista y detalle de compras).
-
