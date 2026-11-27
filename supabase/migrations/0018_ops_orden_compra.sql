@@ -25,7 +25,9 @@ declare
 begin
   if nullif(btrim(coalesce(p_texto, '')), '') is null then return now(); end if;
   begin
-    v_dia := p_texto::date;
+    -- Solo AAAA-MM-DD: el cast directo acepta '-infinity', 'epoch', 'yesterday', etc.
+    if btrim(p_texto) !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'formato'; end if;
+    v_dia := btrim(p_texto)::date;
   exception when others then
     raise exception 'DATOS_INVALIDOS: fecha invalida en % (use AAAA-MM-DD)', p_que;
   end;

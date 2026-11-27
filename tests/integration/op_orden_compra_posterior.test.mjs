@@ -74,7 +74,7 @@ await test('[RN-COM-03] cancelar y recibir simultáneos: o queda cancelada sin r
   }
 });
 
-await test('[RF-COM-08] cancelar y pagar simultáneos: o cancelada (y el pago, si lo hubo antes, se conserva) o pagada sin cancelar', async () => {
+await test('[RF-COM-08] cancelar y pagar simultáneos: sin errores raros ni filas a medias (el bloqueo no cambia el resultado: pagar y luego cancelar es válido)', async () => {
   for (let ronda = 1; ronda <= 5; ronda++) {
     const e = await encargo();
     const [a, b] = await Promise.all([

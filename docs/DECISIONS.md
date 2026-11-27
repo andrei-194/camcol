@@ -462,8 +462,10 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
   - La fecha es la del hecho: la manda el cliente (`AAAA-MM-DD` de Bogotá, patrón de 0017); si falta, `now()`.
 - **Fuera de alcance, anotado:**
   - Los pagos de una orden cancelada, o aún `pedida`, no aparecen en `v_cuentas_por_pagar` ni en `resumen_periodo`, que solo cuentan órdenes recibidas. Ya ocurre con los encargos con anticipo creados por `registrar`.
+  - Ticket [CAM-113](https://linear.app/caminocol/issue/CAM-113): informe y devolución de esos pagos (regla de negocio por decidir). Mientras tanto T-M5-02 avisa en la UI al cancelar una orden con pagos.
   - Un encargo recibido a medias que nunca se completa sigue contando como «en camino». Hace falta una forma de cerrarlo (otro ticket).
   - El código de lote usa 4 caracteres del id y la fecha de subida (defecto previo de 0001; otro ticket).
+  - El sobrepago se compara con la suma de los valores tal cual llegan, sin redondear a 2 decimales (`pagos.valor` es `numeric(14,2)`): con entradas de más de 2 decimales puede pasar un centavo. La UI no las produce; deuda aceptada (EGM de CAM-112, [P3] contestado).
   - La validación de recepción y pago está repetida en 0008, 0012 y 0018: se acepta para no tocar `registrar` en esta tarea.
 - **Carrera entre dispositivos:** si un teléfono sin señal recibe o paga una orden que otro socio canceló, al subir el servidor responde `E_ESTADO`. Se resuelve así: descartar la op en Pendientes y, si la mercancía llegó, registrar una compra nueva. T-M5-02 evita el caso común: no ofrece «Cancelar» si la orden tiene operaciones pendientes en ese teléfono.
 - **Orden de construcción:** T-M1-19 (servidor) antes de T-M5-02 (lista y detalle de compras).

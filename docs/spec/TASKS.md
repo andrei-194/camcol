@@ -71,6 +71,14 @@
 - [x] **T-M3-04** ([CAM-53](https://linear.app/caminocol/issue/CAM-53)) Catálogo: productos, artículos (presentación, unidades, banderas), listas y precios con escalones, asignar lista a cliente. Carga inicial con los 10 artículos de `docs/negocio/catalogo.md`. Cierra: RF-CAT-01/02/03/04.
 - [x] **T-M3-05** ([CAM-54](https://linear.app/caminocol/issue/CAM-54)) `domain/pricing` + pruebas de propiedad; **paridad** con `precio_para` de Postgres. Cierra: RN-PRE-01.
 
+### Rediseño visual (T-D, [CAM-105](https://linear.app/caminocol/issue/CAM-105)), release `release/diseno`, en `main` (PR #32)
+- [x] **T-D1** ([CAM-106](https://linear.app/caminocol/issue/CAM-106)) Tokens, fuentes autoalojadas y textura de papel.
+- [x] **T-D2** ([CAM-107](https://linear.app/caminocol/issue/CAM-107)) Componentes base con el nuevo diseño y logo de marca.
+- [x] **T-D3** ([CAM-108](https://linear.app/caminocol/issue/CAM-108)) Marco de la app: cabecera de café, barra inferior con disco central y menú flotante.
+- [x] **T-D4** ([CAM-109](https://linear.app/caminocol/issue/CAM-109)) Inicio: tablero con gráficos en SVG (solo capa visual; datos reales con T-M7).
+- [x] **T-D5** ([CAM-110](https://linear.app/caminocol/issue/CAM-110)) Pantallas existentes con el nuevo diseño.
+- [x] **T-D6** ([CAM-111](https://linear.app/caminocol/issue/CAM-111)) PWA: íconos, color de la barra y pantalla de arranque. Detalle en `docs/producto/diseno.md`.
+
 ## M4 — Pedidos de venta
 - [x] **T-M4-01** ([CAM-55](https://linear.app/caminocol/issue/CAM-55)) `domain/totals` y `domain/pedidoEstados` + **prueba de paridad** con triggers/totales de SQL (fast-check + PGlite). Cierra: RF-VEN-03, RN-COS-03.
 - [ ] **T-M4-02** ([CAM-56](https://linear.app/caminocol/issue/CAM-56)) Formulario "Nuevo pedido": cliente (buscar/crear), ítems con precio automático y descuento, envío, entrega, notas; solo con conexión (D-009). Cierra: RF-VEN-01/02/08/10, RNF-UX-05, [E10].
