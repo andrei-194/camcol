@@ -91,7 +91,7 @@
 
 ## M5 — Compras
 - [x] **T-M5-01** ([CAM-61](https://linear.app/caminocol/issue/CAM-61)) Formulario "Nueva compra" con modos **inmediata** y **encargo** (la modalidad `apertura` de RN-COM-04 existe en el servidor; la carga del inventario inicial puede tener su propia pantalla o un modo oculto), proveedor (buscar/crear), ítems, recepción con lote/vencimiento, pago y foto de soporte; offline-capable. Cierra: RF-COM-01/02/03/04/05, RN-COM-01/02, [E1].
-- [ ] **T-M5-02** ([CAM-62](https://linear.app/caminocol/issue/CAM-62)) Lista de compras (`/compras`) y detalle de OC: recibir (parcial), pagar, cancelar (solo antes de recibir). **Depende de T-M1-19.** Cierra la parte de interfaz de RF-COM-03/05/08, RN-COM-03, [E8].
+- [x] **T-M5-02** ([CAM-62](https://linear.app/caminocol/issue/CAM-62)) Lista de compras (`/compras`) y detalle de OC: recibir (parcial), pagar, cancelar (solo antes de recibir). **Depende de T-M1-19.** Cierra la parte de interfaz de RF-COM-03/05/08, RN-COM-03, [E8]. **Hecha (CAM-62):** `/compras` (lista) y `/compras/:id` (detalle) con recibir, pagar y cancelar; pruebas en `application/compras/ordenes.test.ts` y `ui/compras/ordenes.test.tsx`. Pendiente de EGM y de verificar en el teléfono.
 - [ ] **T-M5-03** ([CAM-63](https://linear.app/caminocol/issue/CAM-63)) **Necesidades de compra** por proveedor + "Crear OC desde necesidades". Cierra: RF-COM-06, [E7].
 - [ ] **T-M5-04** ([CAM-64](https://linear.app/caminocol/issue/CAM-64)) Comprobante de compra PDF y compartir. Cierra: RF-COM-07.
 - [x] **T-M5-05** ([CAM-65](https://linear.app/caminocol/issue/CAM-65)) Gastos (con categoría, offline). Cierra: RF-PAG-03.

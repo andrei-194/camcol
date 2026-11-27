@@ -25,7 +25,7 @@ let n = 0
 const id = () => `id-${++n}`
 
 /** Encargo de 20 und de café (a1) y 10 de crema (a2, con vencimiento) a $30.000 y $10.000: total $700.000. */
-const encargo = (extra: Fila = {}): Fila => ({
+const encargo = (extra: Record<string, unknown> = {}): Fila => ({
   id: 'oc1',
   proveedor_id: 'p1',
   modalidad: 'encargo',

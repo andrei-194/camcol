@@ -21,7 +21,7 @@ let db: CaminoDB
 let srv: ServidorSimulado
 let enLinea = true
 
-const orden = (extra: Fila = {}): Fila => ({
+const orden = (extra: Record<string, unknown> = {}): Fila => ({
   id: 'oc1',
   proveedor_id: 'p1',
   modalidad: 'encargo',
@@ -125,7 +125,7 @@ describe('[RF-COM-03][E8] detalle de la compra', () => {
     )
     montar('/compras/oc1')
     expect(await screen.findByRole('heading', { level: 1, name: 'Compra' })).toBeInTheDocument()
-    expect(screen.getByText('Finca La Tulia')).toBeInTheDocument()
+    expect(await screen.findByText('Finca La Tulia')).toBeInTheDocument()
     expect(screen.getByText('Recibida a medias')).toBeInTheDocument()
     const art = screen.getByRole('list', { name: 'Artículos' })
     expect(within(art).getByText('Café pergamino 5 lb')).toBeInTheDocument()
@@ -258,7 +258,7 @@ describe('[RF-COM-03][RN-COM-01][RN-COM-02][E8] recibir', () => {
 })
 
 describe('[RF-COM-05] pagar', () => {
-  const abrir = async (extra: Fila = {}) => {
+  const abrir = async (extra: Record<string, unknown> = {}) => {
     await db.ordenes_compra.put(orden(extra))
     montar('/compras/oc1')
     await screen.findByText('Finca La Tulia')
@@ -308,7 +308,7 @@ describe('[RF-COM-05] pagar', () => {
 })
 
 describe('[RF-COM-08][RN-COM-03] cancelar', () => {
-  const abrir = async (extra: Fila = {}) => {
+  const abrir = async (extra: Record<string, unknown> = {}) => {
     await db.ordenes_compra.put(orden(extra))
     montar('/compras/oc1')
     await screen.findByText('Finca La Tulia')

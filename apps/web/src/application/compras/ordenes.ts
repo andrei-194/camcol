@@ -259,7 +259,7 @@ export function ordenTrasRecibir(orden: Fila, d: DatosRecibir, r: ResultadoRecib
   const recibido = new Map((r?.recibido ?? []).map((x) => [x.orden_item_id, x.cantidad_recibida]))
   const sumaPropia = new Map<string, number>()
   for (const it of d.recepcion.items) sumaPropia.set(it.orden_item_id, (sumaPropia.get(it.orden_item_id) ?? 0) + mil(it.cantidad))
-  const items = fila(orden['items']).map((it) => ({
+  const items: Fila[] = fila(orden['items']).map((it) => ({
     ...it,
     cantidad_recibida: recibido.get(it.id) ?? (mil(it['cantidad_recibida']) + (sumaPropia.get(it.id) ?? 0)) / 1000,
   }))

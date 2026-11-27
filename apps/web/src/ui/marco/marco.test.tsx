@@ -172,7 +172,6 @@ describe('rutas del marco', () => {
 
   it.each([
     ['/ventas', 'Ventas'],
-    ['/compras', 'Compras'],
     ['/inventario', 'Inventario'],
     ['/ventas/nuevo', 'Nuevo pedido'],
   ])('%s existe y avisa que llega pronto', async (ruta, titulo) => {
