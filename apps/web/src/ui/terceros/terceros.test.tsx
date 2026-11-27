@@ -357,3 +357,120 @@ describe('[RNF-UX-04] accesibilidad básica', () => {
     expect(screen.getAllByRole('alert').length).toBeGreaterThan(0)
   })
 })
+
+describe('[RF-TER-04][E14] posible duplicado al crear, con conexión (T-M3-02)', () => {
+  const CANDIDATO = { id: 'x', nombre: 'Don Pacho R.', telefono: '3001234567', municipio: 'Zarzal' }
+  /** El servidor pide revisión la primera vez y aplica cuando llega con una `resolucion`. */
+  const conDuplicado = () => {
+    srv.manejadores['tercero.crear'] = (op) => {
+      const d = op.datos as { resolucion?: { tipo: string } }
+      return d.resolucion ? { status: 'ok', resultado: { id: 'nuevo' } } : { status: 'revision', resultado: { candidatos: [CANDIDATO] } }
+    }
+  }
+  const llenarProveedor = () => {
+    montar('/terceros/nuevo')
+    fireEvent.click(screen.getByRole('radio', { name: 'Proveedor' }))
+    escribir('Nombre', 'Don Pacho')
+    fireEvent.click(screen.getByRole('button', { name: /guardar/i }))
+  }
+  const llenarCliente = () => {
+    montar('/terceros/nuevo')
+    fireEvent.click(screen.getByRole('radio', { name: 'Cliente' }))
+    escribir('Nombre', 'Don Pacho')
+    fireEvent.click(screen.getByRole('checkbox', { name: /autoriza.*datos/i }))
+    fireEvent.click(screen.getByRole('button', { name: /guardar/i }))
+  }
+  const resolucionesEnviadas = () => srv.llamadas.map((l) => (l[0]!.datos as { resolucion?: unknown }).resolucion)
+
+  it('proveedor: muestra el parecido con sus datos y deja decidir allí mismo, o después en Pendientes', async () => {
+    conDuplicado()
+    llenarProveedor()
+    expect(await screen.findByText(/posible duplicado/i)).toBeInTheDocument()
+    expect(screen.getByText(/Don Pacho R\./)).toBeInTheDocument()
+    expect(screen.getByText(/3001234567/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Usar a Don Pacho R.' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Crear de todos modos' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /decidir después en pendientes/i })).toHaveAttribute('href', '/pendientes')
+    expect((await db.outbox.toArray())[0]!.estado).toBe('revision') // hasta decidir, no se aplica nada
+  })
+
+  it('proveedor, «Crear de todos modos»: reenvía la misma op con la resolución, queda aplicada y sale de Pendientes', async () => {
+    conDuplicado()
+    llenarProveedor()
+    fireEvent.click(await screen.findByRole('button', { name: 'Crear de todos modos' }))
+    expect(await screen.findByText(/tercero guardado/i)).toBeInTheDocument()
+    expect(resolucionesEnviadas()).toEqual([undefined, { tipo: 'crear_igual' }])
+    expect(await db.outbox.count()).toBe(0)
+  })
+
+  it('proveedor, «Usar a …»: la resolución lleva el id del existente y no se crea otro tercero', async () => {
+    conDuplicado()
+    llenarProveedor()
+    fireEvent.click(await screen.findByRole('button', { name: 'Usar a Don Pacho R.' }))
+    expect(await screen.findByText(/se usó a don pacho r\./i)).toBeInTheDocument()
+    expect(resolucionesEnviadas()).toEqual([undefined, { tipo: 'usar_existente', tercero_id: 'x' }])
+    expect(await db.outbox.count()).toBe(0)
+  })
+
+  it('proveedor: si al decidir se cae la red, la decisión queda guardada y se sube desde Pendientes', async () => {
+    conDuplicado()
+    llenarProveedor()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.caido = true
+    fireEvent.click(crear)
+    expect(await screen.findByText(/sigue pendiente/i)).toBeInTheDocument()
+    const op = (await db.outbox.toArray())[0]!
+    expect(op.estado).toBe('pendiente')
+    expect((op.datos as { resolucion?: unknown }).resolucion).toEqual({ tipo: 'crear_igual' })
+  })
+
+  it('proveedor: si el servidor rechaza al decidir, muestra el mensaje y la op queda con su error en Pendientes', async () => {
+    conDuplicado()
+    llenarProveedor()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.manejadores['tercero.crear'] = () => ({ status: 'error', error: { codigo: 'DATOS_INVALIDOS', mensaje: 'Teléfono inválido' } })
+    fireEvent.click(crear)
+    expect(await screen.findByText(/teléfono inválido/i)).toBeInTheDocument()
+    expect((await db.outbox.toArray())[0]!.estado).toBe('error')
+  })
+
+  it('cliente (solo con conexión): no se guardó nada; puede abrir al existente o crear de todos modos', async () => {
+    conDuplicado()
+    llenarCliente()
+    expect(await screen.findByText(/posible duplicado/i)).toBeInTheDocument()
+    expect(screen.getByText(/no se guardó nada/i)).toBeInTheDocument()
+    expect(await db.outbox.count()).toBe(0)
+    expect(screen.queryByRole('link', { name: /decidir después/i })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Abrir a Don Pacho R.' })).toHaveAttribute('href', '/terceros/x')
+    fireEvent.click(screen.getByRole('button', { name: 'Crear de todos modos' }))
+    expect(await screen.findByText(/tercero guardado/i)).toBeInTheDocument()
+    expect(resolucionesEnviadas()).toEqual([undefined, { tipo: 'crear_igual' }])
+    expect(await db.outbox.count()).toBe(0)
+  })
+
+  it('cliente: «Crear de todos modos» sin conexión dice «Requiere conexión» y no encola nada', async () => {
+    conDuplicado()
+    llenarCliente()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    enLinea = false
+    srv.caido = true
+    fireEvent.click(crear)
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    expect(await db.outbox.count()).toBe(0)
+  })
+
+  it('cliente: la foto elegida se guarda con la op que sí crea al tercero', async () => {
+    conDuplicado()
+    montar('/terceros/nuevo')
+    fireEvent.click(screen.getByRole('radio', { name: 'Cliente' }))
+    escribir('Nombre', 'Don Pacho')
+    fireEvent.click(screen.getByRole('checkbox', { name: /autoriza.*datos/i }))
+    const foto = new File(['x'], 'foto.jpg', { type: 'image/jpeg' })
+    fireEvent.change(screen.getByLabelText(/foto/i), { target: { files: [foto] } })
+    fireEvent.click(screen.getByRole('button', { name: /guardar/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Crear de todos modos' }))
+    await screen.findByText(/tercero guardado/i)
+    expect(guardar).toHaveBeenCalledTimes(1)
+    expect(guardar.mock.calls[0]![0]).toMatchObject({ entidad: 'tercero' })
+  })
+})
