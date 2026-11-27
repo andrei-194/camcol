@@ -25,7 +25,8 @@ export function Compras() {
   const { db } = usePendientesCtx()
   const carga = useOrdenes(db)
   const terceros = useTerceros(db)
-  const nombres = new Map<string, string>(terceros.fase === 'listo' ? terceros.terceros.map((t) => [t.id, String(t['nombre'] ?? '')]) : [])
+  // `null` mientras no se leen los proveedores: la lista no inventa «Proveedor sin nombre».
+  const nombres = terceros.fase === 'listo' ? new Map<string, string>(terceros.terceros.map((t) => [t.id, String(t['nombre'] ?? '')])) : null
   return (
     <Pagina titulo="Compras" volverA="/mas">
       <BotonEnlace to="/compras/nueva">Nueva compra</BotonEnlace>
@@ -36,7 +37,7 @@ export function Compras() {
   )
 }
 
-function Contenido({ ordenes, outbox, nombres }: { ordenes: Fila[]; outbox: Parameters<typeof construirVista>[1]; nombres: Map<string, string> }) {
+function Contenido({ ordenes, outbox, nombres }: { ordenes: Fila[]; outbox: Parameters<typeof construirVista>[1]; nombres: Map<string, string> | null }) {
   const lista = ordenesOrdenadas(ordenes)
   if (lista.length === 0) return <Aviso>Aún no hay compras. Registra la primera con «Nueva compra».</Aviso>
   return (
@@ -44,12 +45,12 @@ function Contenido({ ordenes, outbox, nombres }: { ordenes: Fila[]; outbox: Para
       {lista.map((o) => {
         const v = construirVista(o, outbox)
         const estado = ETIQUETA_ESTADO[v.estado] ?? { texto: v.estado || 'Sin estado', tono: 'neutro' as const }
-        const sinSubir = Boolean(o._pendiente) || v.opsSinSubir > 0
+        const sinSubir = v.ordenSinSubir || v.opsSinSubir > 0
         return (
           <FilaLista key={o.id} className="py-2">
             <Link to={`/compras/${o.id}`} className="flex w-full min-w-0 items-center justify-between gap-3">
               <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="truncate font-semibold">{nombres.get(v.proveedorId) || 'Proveedor sin nombre'}</span>
+                <span className="truncate font-semibold">{nombres ? nombres.get(v.proveedorId) || 'Proveedor sin nombre' : '…'}</span>
                 <span className="flex flex-wrap items-center gap-2 text-pequeno text-texto-secundario">
                   {fechaLegible(v.fecha)}
                   <EtiquetaEstado tono={estado.tono}>{estado.texto}</EtiquetaEstado>

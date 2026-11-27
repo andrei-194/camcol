@@ -41,6 +41,11 @@ export interface VistaOrden {
   tieneRecepciones: boolean
   /** Operaciones de recibir o pagar esta orden que no se han subido (también las que están en error o revisión). */
   opsSinSubir: number
+  /**
+   * La orden misma aún no está en el servidor (se registró sin señal): recibir, pagar o cancelar darían `E_REF`.
+   * Primero hay que subirla en Pendientes.
+   */
+  ordenSinSubir: boolean
 }
 
 const TIPOS_POSTERIORES = ['orden_compra.recibir', 'orden_compra.pagar']
@@ -91,6 +96,9 @@ export function construirVista(orden: Fila, outbox: OpOutbox[]): VistaOrden {
     items,
     tieneRecepciones: fila(orden['recepciones']).length > 0,
     opsSinSubir: propias.length,
+    ordenSinSubir:
+      Boolean(orden._pendiente) ||
+      outbox.some((o) => o.tipo === 'orden_compra.registrar' && ((datosDe(o)['orden'] ?? {}) as Record<string, unknown>)['id'] === orden.id),
   }
 }
 
@@ -106,6 +114,7 @@ export interface Acciones {
  */
 export function acciones(v: VistaOrden): Acciones {
   const apertura = v.modalidad === 'apertura'
+  if (v.ordenSinSubir) return { recibir: false, pagar: false, cancelar: false }
   return {
     recibir: !apertura && (v.estado === 'pedida' || v.estado === 'recibida_parcial') && v.items.some((i) => i.pendiente > 0),
     pagar: !apertura && v.estado !== 'cancelada' && v.saldo > 0,
@@ -140,25 +149,24 @@ export const formRecepcionVacio = (v: VistaOrden, hoy: string): FormRecepcion =>
   lineas: Object.fromEntries(v.items.filter((i) => i.pendiente > 0).map((i) => [i.id, { cantidad: '', lote: '', vencimiento: '' }])),
 })
 
-const llenas = (f: FormRecepcion) => Object.entries(f.lineas).filter(([, l]) => l.cantidad.trim() !== '')
+/** Líneas con cantidad escrita de ítems que aún se pueden recibir: lo agotado mientras el panel estaba abierto se ignora. */
+const llenas = (f: FormRecepcion, v: VistaOrden) =>
+  Object.entries(f.lineas).filter(([itemId, l]) => l.cantidad.trim() !== '' && v.items.some((i) => i.id === itemId && i.pendiente > 0))
 
 export function validarRecepcion(f: FormRecepcion, v: VistaOrden, articulos: InfoArticuloRecepcion, hoy: string): ErroresRecepcion {
   const errores: ErroresRecepcion = {}
   if (!f.fecha) errores.fecha = 'Elige la fecha en que recibiste.'
   else if (f.fecha > hoy) errores.fecha = 'La fecha no puede ser futura.'
-  const lineas = llenas(f)
+  const lineas = llenas(f, v)
   if (lineas.length === 0) errores.general = 'Escribe la cantidad que recibiste de al menos un artículo.'
   const porLinea: NonNullable<ErroresRecepcion['lineas']> = {}
   for (const [itemId, l] of lineas) {
-    const item = v.items.find((i) => i.id === itemId)
+    const item = v.items.find((i) => i.id === itemId)! // `llenas` solo deja ítems de la orden
     const e: { cantidad?: string; vencimiento?: string } = {}
     const cantMil = parseMilesimas(l.cantidad)
-    if (!item) e.cantidad = 'Ese artículo ya no está en la orden.'
-    else if (cantMil === null) e.cantidad = 'La cantidad debe ser un número mayor que cero (hasta 3 decimales).'
-    else if (cantMil > Math.round(item.pendiente * 1000)) {
-      e.cantidad = item.pendiente > 0 ? `Solo faltan ${formatCantidad(item.pendiente)} por recibir.` : 'Ya se recibió todo lo pedido.'
-    }
-    if (item && articulos[item.articuloId]?.controla_vencimiento && !l.vencimiento) e.vencimiento = 'Escribe la fecha de vencimiento.'
+    if (cantMil === null) e.cantidad = 'La cantidad debe ser un número mayor que cero (hasta 3 decimales).'
+    else if (cantMil > Math.round(item.pendiente * 1000)) e.cantidad = `Solo faltan ${formatCantidad(item.pendiente)} por recibir.`
+    if (articulos[item.articuloId]?.controla_vencimiento && !l.vencimiento) e.vencimiento = 'Escribe la fecha de vencimiento.'
     if (Object.keys(e).length > 0) porLinea[itemId] = e
   }
   if (Object.keys(porLinea).length > 0) errores.lineas = porLinea
@@ -181,7 +189,7 @@ export function armarRecepcion(f: FormRecepcion, v: VistaOrden, nuevoId: () => s
     recepcion: {
       id: nuevoId(),
       fecha: f.fecha,
-      items: llenas(f).map(([itemId, l]) => {
+      items: llenas(f, v).map(([itemId, l]) => {
         const lote = l.lote.trim()
         return {
           id: nuevoId(),

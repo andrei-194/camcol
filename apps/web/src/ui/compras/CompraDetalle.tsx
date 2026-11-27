@@ -98,6 +98,7 @@ export function CompraDetalle() {
     )
   }
 
+  const ordenId = orden.id
   const vista = construirVista(orden, carga.outbox)
   const quePuede = acciones(vista)
   const proveedor = terceros.terceros.find((t) => t.id === vista.proveedorId)
@@ -107,8 +108,11 @@ export function CompraDetalle() {
   const recepciones = (Array.isArray(orden['recepciones']) ? orden['recepciones'] : []) as Fila[]
   const pagos = (Array.isArray(orden['pagos']) ? orden['pagos'] : []) as Fila[]
 
-  /** Envía la op; si se aplicó en línea, actualiza la fila local para que la pantalla lo muestre sin esperar al pull. */
-  async function enviar(op: OpNueva, alAplicar: (r: ResultadoCommit & { estado: 'aplicada' }) => Fila, textos: { ok: string; guardado: string }) {
+  /**
+   * Envía la op; si se aplicó en línea, suma el cambio a la fila local que haya AHORA en Dexie (no a la copia del render,
+   * que pudo quedar vieja si llegó un pull mientras se esperaba al servidor) para que la pantalla lo muestre sin esperar.
+   */
+  async function enviar(op: OpNueva, alAplicar: (actual: Fila, r: ResultadoCommit & { estado: 'aplicada' }) => Fila, textos: { ok: string; guardado: string }) {
     if (!escritor) {
       setMensaje({ tono: 'error', contenido: 'La aplicación aún no está lista. Intenta de nuevo.' })
       return
@@ -117,8 +121,16 @@ export function CompraDetalle() {
     try {
       const r = await escritor.commit(op)
       if (r.estado === 'aplicada') {
-        await db.ordenes_compra.put(alAplicar(r)).catch(() => undefined)
-        setMensaje({ tono: 'info', contenido: textos.ok })
+        try {
+          await db.transaction('rw', db.ordenes_compra, async () => {
+            const actual = await db.ordenes_compra.get(ordenId)
+            if (actual) await db.ordenes_compra.put(alAplicar(actual, r))
+          })
+          setMensaje({ tono: 'info', contenido: textos.ok })
+        } catch {
+          // El servidor ya lo aplicó: no se reenvía. Solo falló guardar la copia local.
+          setMensaje({ tono: 'advertencia', contenido: 'El servidor lo aceptó, pero no se pudo actualizar esta pantalla. Pulsa «Actualizar» para verlo.' })
+        }
       } else {
         setMensaje({
           tono: 'advertencia',
@@ -139,6 +151,10 @@ export function CompraDetalle() {
       setEnviando(false)
     }
   }
+
+  // Un rechazo del servidor sale dentro del panel abierto, junto al botón que se pulsó (en 360 px el banner de arriba no se ve).
+  const errorEnPanel = mensaje?.tono === 'error' && panel !== null
+  const avisoError = errorEnPanel ? <Aviso tono="error">{mensaje.contenido}</Aviso> : null
 
   const abrir = (p: Exclude<Panel, null>) => {
     setMensaje(null)
@@ -179,7 +195,16 @@ export function CompraDetalle() {
           .
         </Aviso>
       )}
-      {mensaje && <Aviso tono={mensaje.tono}>{mensaje.contenido}</Aviso>}
+      {vista.ordenSinSubir && (
+        <Aviso tono="advertencia">
+          Sube primero esta compra en{' '}
+          <Link to="/pendientes" className={CLASES_ENLACE}>
+            Pendientes
+          </Link>
+          . Hasta entonces no se puede recibir, pagar ni cancelar.
+        </Aviso>
+      )}
+      {mensaje && !errorEnPanel && <Aviso tono={mensaje.tono}>{mensaje.contenido}</Aviso>}
 
       <ul aria-label="Artículos" className="rounded-tarjeta bg-superficie px-4">
         {vista.items.map((it) => (
@@ -222,10 +247,12 @@ export function CompraDetalle() {
           infoArticulos={infoArticulos}
           articulos={articulos}
           enviando={enviando}
+          avisoError={avisoError}
+          catalogoError={catalogo.fase === 'error'}
           alEnviar={(datos) =>
             void enviar(
               { tipo: 'orden_compra.recibir', datos },
-              (r) => ordenTrasRecibir(orden, datos, r.resultado as ResultadoRecibir | undefined),
+              (actual, r) => ordenTrasRecibir(actual, datos, r.resultado as ResultadoRecibir | undefined),
               { ok: 'Recepción registrada.', guardado: 'Recepción guardada en este teléfono.' },
             )
           }
@@ -235,8 +262,9 @@ export function CompraDetalle() {
         <PanelPagar
           vista={vista}
           enviando={enviando}
+          avisoError={avisoError}
           alEnviar={(datos) =>
-            void enviar({ tipo: 'orden_compra.pagar', datos }, () => ordenTrasPagar(orden, datos), { ok: 'Pago registrado.', guardado: 'Pago guardado en este teléfono.' })
+            void enviar({ tipo: 'orden_compra.pagar', datos }, (actual) => ordenTrasPagar(actual, datos), { ok: 'Pago registrado.', guardado: 'Pago guardado en este teléfono.' })
           }
         />
       )}
@@ -244,9 +272,10 @@ export function CompraDetalle() {
         <PanelCancelar
           vista={vista}
           enviando={enviando}
+          avisoError={avisoError}
           alCerrar={() => setPanel(null)}
           alEnviar={(datos) =>
-            void enviar({ tipo: 'orden_compra.cancelar', datos }, () => ordenTrasCancelar(orden), { ok: 'Compra cancelada.', guardado: 'Cancelación guardada en este teléfono.' })
+            void enviar({ tipo: 'orden_compra.cancelar', datos }, (actual) => ordenTrasCancelar(actual), { ok: 'Compra cancelada.', guardado: 'Cancelación guardada en este teléfono.' })
           }
         />
       )}
@@ -260,6 +289,8 @@ function PanelRecibir({
   infoArticulos,
   articulos,
   enviando,
+  avisoError,
+  catalogoError,
   alEnviar,
 }: {
   vista: VistaOrden
@@ -267,6 +298,8 @@ function PanelRecibir({
   infoArticulos: Record<string, { controla_vencimiento: boolean }>
   articulos: Map<string, Fila>
   enviando: boolean
+  avisoError: ReactNode
+  catalogoError: boolean
   alEnviar: (datos: ReturnType<typeof armarRecepcion>) => void
 }) {
   const [form, setForm] = useState<FormRecepcion>(() => formRecepcionVacio(vista, hoyBogota()))
@@ -283,8 +316,11 @@ function PanelRecibir({
   }
 
   return (
-    <form onSubmit={guardar} noValidate className="flex flex-col gap-4">
+    <form aria-label="Recepción" onSubmit={guardar} noValidate className="flex flex-col gap-4">
       <Aviso tono="info">Funciona sin conexión: si no hay señal, se guarda en este teléfono y la subes después.</Aviso>
+      {catalogoError && (
+        <Aviso tono="advertencia">No se pudo leer el catálogo guardado en este teléfono: aquí no se comprueba el vencimiento de los artículos que lo exigen y, si falta, el servidor rechazará la recepción.</Aviso>
+      )}
       {vista.items
         .filter((i) => i.pendiente > 0)
         .map((it) => {
@@ -317,6 +353,7 @@ function PanelRecibir({
           {errores.general}
         </p>
       )}
+      {avisoError}
       <Boton type="submit" disabled={enviando}>
         {enviando ? 'Guardando…' : 'Registrar recepción'}
       </Boton>
@@ -324,7 +361,7 @@ function PanelRecibir({
   )
 }
 
-function PanelPagar({ vista, enviando, alEnviar }: { vista: VistaOrden; enviando: boolean; alEnviar: (datos: ReturnType<typeof armarPago>) => void }) {
+function PanelPagar({ vista, enviando, avisoError, alEnviar }: { vista: VistaOrden; enviando: boolean; avisoError: ReactNode; alEnviar: (datos: ReturnType<typeof armarPago>) => void }) {
   const [form, setForm] = useState<FormPago>(() => ({ valor: aPesos(vista.saldo), medio: 'efectivo', fecha: hoyBogota() }))
   const [errores, setErrores] = useState<ErroresPago>({})
 
@@ -337,7 +374,7 @@ function PanelPagar({ vista, enviando, alEnviar }: { vista: VistaOrden; enviando
   }
 
   return (
-    <form onSubmit={guardar} noValidate className="flex flex-col gap-4">
+    <form aria-label="Pago" onSubmit={guardar} noValidate className="flex flex-col gap-4">
       <Aviso tono="info">Funciona sin conexión: si no hay señal, se guarda en este teléfono y lo subes después.</Aviso>
       <CampoTexto
         etiqueta="Valor del pago"
@@ -356,6 +393,7 @@ function PanelPagar({ vista, enviando, alEnviar }: { vista: VistaOrden; enviando
         error={errores.medio}
       />
       <CampoTexto etiqueta="Fecha del pago" type="date" max={hoyBogota()} value={form.fecha} onChange={(ev) => setForm((f) => ({ ...f, fecha: ev.target.value }))} error={errores.fecha} />
+      {avisoError}
       <Boton type="submit" disabled={enviando}>
         {enviando ? 'Guardando…' : 'Guardar pago'}
       </Boton>
@@ -366,11 +404,13 @@ function PanelPagar({ vista, enviando, alEnviar }: { vista: VistaOrden; enviando
 function PanelCancelar({
   vista,
   enviando,
+  avisoError,
   alEnviar,
   alCerrar,
 }: {
   vista: VistaOrden
   enviando: boolean
+  avisoError: ReactNode
   alEnviar: (datos: ReturnType<typeof armarCancelacion>) => void
   alCerrar: () => void
 }) {
@@ -385,11 +425,12 @@ function PanelCancelar({
   }
 
   return (
-    <form onSubmit={confirmar} noValidate className="flex flex-col gap-4">
+    <form aria-label="Cancelación" onSubmit={confirmar} noValidate className="flex flex-col gap-4">
       {vista.pagado > 0 && (
         <Aviso tono="advertencia">{`Esta compra ya tiene ${formatCOP(vista.pagado)} pagados. Cancelar no los devuelve: el pago queda registrado y el dinero se recupera aparte.`}</Aviso>
       )}
       <CampoTexto etiqueta="Motivo de la cancelación" autoComplete="off" value={motivo} onChange={(ev) => setMotivo(ev.target.value)} error={error} />
+      {avisoError}
       <Boton type="submit" variante="peligro" disabled={enviando}>
         {enviando ? 'Cancelando…' : 'Confirmar cancelación'}
       </Boton>

@@ -470,10 +470,13 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Carrera entre dispositivos:** si un teléfono sin señal recibe o paga una orden que otro socio canceló, al subir el servidor responde `E_ESTADO`. Se resuelve así: descartar la op en Pendientes y, si la mercancía llegó, registrar una compra nueva. T-M5-02 evita el caso común: no ofrece «Cancelar» si la orden tiene operaciones pendientes en ese teléfono.
 - **Orden de construcción:** T-M1-19 (servidor) antes de T-M5-02 (lista y detalle de compras).
 
-## D-019 · Lista y detalle de compras (T-M5-02, CAM-62) — 2026-11-27
+## D-019 · Lista y detalle de compras (T-M5-02, CAM-62) — 2026-11-26
 
 - **Qué se construyó:** `/compras` (lista, la más reciente primero) y `/compras/:id` (detalle) con recibir, pagar y cancelar sobre las ops de D-018. Sin cambios de servidor, spec ni plan: usa RF-COM-03/05/08, RN-COM-01/02/03 y [E8] tal como estaban.
 - **Lo pendiente de subir cuenta como hecho.** Las ops posteriores no marcan `_pendiente` la orden (PLAN §4.3), así que la vista suma lo que hay en la outbox para esa orden (recibido y pagado). Así el límite de recepción y el saldo ya descuentan lo guardado en el teléfono y no se repite. Cuentan también las ops en error o revisión: siguen en la cola hasta resolverlas.
 - **Cancelar** solo se ofrece en `pedida`, sin recepciones y sin ops sin subir de esa orden en este teléfono (la carrera de D-018). Con pagos, avisa que no se devuelven (CAM-113). Sin conexión responde «Requiere conexión» y no encola.
 - **Tras aplicar en línea** se actualiza la fila local de la orden (estado, recibido, pagos) para que la pantalla lo muestre sin esperar al siguiente pull; `sync_pull` la pisa con lo del servidor.
 - **Límite conocido:** el valor del pago es en pesos enteros (RN de moneda). Si el saldo trae centavos (cantidad con decimales × costo), el último centavo no se puede pagar desde la pantalla. No ocurre con las compras de hoy; se anota por si aparece.
+- **Compra aún sin subir:** una orden registrada sin señal (`_pendiente` o con su `orden_compra.registrar` en la outbox) no ofrece recibir, pagar ni cancelar: el servidor aún no la conoce y respondería `E_REF`. La pantalla pide subirla primero en Pendientes.
+- **Fila local al aplicar:** el cambio se suma a la fila que haya en Dexie en ese momento (transacción que la relee), no a la copia del render, para no pisar un pull que llegó mientras se esperaba al servidor. Si no se puede guardar, la pantalla lo dice y pide «Actualizar»; no se reenvía.
+- **Límite conocido (EGM de CAM-62):** al subir una op desde Pendientes, la outbox la borra y la fila local se pone al día con el pull que lanza la misma pantalla de Pendientes. Si ese pull falla justo entonces, la vista vuelve un momento a los valores viejos de recibido y pagado hasta el siguiente pull; el servidor sigue frenando todo exceso (`E_SOBRE_RECEPCION`, `E_PAGO`).

@@ -395,7 +395,7 @@ describe('revisión EGM de CAM-62', () => {
     montar('/compras/oc1')
     await screen.findByText('Finca La Tulia')
     fireEvent.click(boton('Registrar pago'))
-    vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('IndexedDB no disponible'))
+    vi.spyOn(db.ordenes_compra, 'get').mockRejectedValueOnce(new Error('IndexedDB no disponible'))
     escribir('Valor del pago', '100.000')
     fireEvent.click(boton('Guardar pago'))
     expect(await screen.findByText(/el servidor lo aceptó/i)).toBeInTheDocument()
