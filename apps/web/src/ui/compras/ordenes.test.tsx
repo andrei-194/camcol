@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../../application/auth/AuthProvider'
 import type { CatalogoApi } from '../../application/catalogo/catalogoApi'
 import { CatalogoProvider } from '../../application/catalogo/contexto'
@@ -346,11 +346,118 @@ describe('[RF-COM-08][RN-COM-03] cancelar', () => {
     expect((await db.ordenes_compra.get('oc1'))!['estado']).toBe('pedida')
   })
 
-  it('«Volver al detalle» cierra el panel sin enviar nada', async () => {
+  it('«No cancelar» cierra el panel sin enviar nada', async () => {
     await abrir()
     fireEvent.click(boton('No cancelar'))
     expect(screen.queryByLabelText('Motivo de la cancelación')).toBeNull()
     expect(srv.llamadas).toHaveLength(0)
+  })
+})
+
+describe('revisión EGM de CAM-62', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('[1] una compra registrada sin señal y aún sin subir no ofrece acciones: pide subirla primero', async () => {
+    await db.ordenes_compra.put(orden({ _pendiente: 'op-registrar' }))
+    montar('/compras/oc1')
+    expect(await screen.findByText(/sube primero esta compra/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Recibir|Registrar pago|Cancelar compra/ })).toBeNull()
+  })
+
+  it('[1] en la lista también se marca ⏳ (fila `_pendiente`)', async () => {
+    await db.ordenes_compra.put(orden({ _pendiente: 'op-registrar' }))
+    montar('/compras')
+    expect(await screen.findByText(/sin subir/i)).toBeInTheDocument()
+  })
+
+  it('[2] aplicar en línea suma a la fila actual de Dexie: lo que llegó de un pull mientras tanto no se pierde', async () => {
+    await db.ordenes_compra.put(orden())
+    montar('/compras/oc1')
+    await screen.findByText('Finca La Tulia')
+    fireEvent.click(boton('Recibir mercancía'))
+    // Mientras el servidor responde, llega un pull con un pago de otro socio.
+    srv.manejadores['orden_compra.recibir'] = () => {
+      void db.ordenes_compra.update('oc1', { pagos: [{ id: 'g-otro', valor: 50000, direccion: 'pago' }], nota_del_pull: 'sí' })
+      return { status: 'ok', resultado: { id: 'x' } }
+    }
+    escribir('Cantidad recibida: Café pergamino 5 lb', '8')
+    fireEvent.click(boton('Registrar recepción'))
+    expect(await screen.findByText(/recepción registrada/i)).toBeInTheDocument()
+    const fila = (await db.ordenes_compra.get('oc1'))!
+    expect(fila['nota_del_pull']).toBe('sí')
+    expect(fila['pagos']).toHaveLength(1)
+    expect(fila['recepciones']).toHaveLength(1)
+    expect((fila['items'] as Fila[])[0]!['cantidad_recibida']).toBe(8)
+  })
+
+  it('[2] si no se puede actualizar la fila local, lo dice y pide actualizar (no queda un «registrado» engañoso)', async () => {
+    await db.ordenes_compra.put(orden())
+    montar('/compras/oc1')
+    await screen.findByText('Finca La Tulia')
+    fireEvent.click(boton('Registrar pago'))
+    vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('IndexedDB no disponible'))
+    escribir('Valor del pago', '100.000')
+    fireEvent.click(boton('Guardar pago'))
+    expect(await screen.findByText(/el servidor lo aceptó/i)).toBeInTheDocument()
+    expect(screen.getByText(/actualizar/i)).toBeInTheDocument()
+    expect(srv.llamadas).toHaveLength(1) // ya se había enviado: no se reenvía solo
+  })
+
+  it('[3] una línea que se agota con el panel abierto no deja un error invisible', async () => {
+    await db.ordenes_compra.put(orden())
+    montar('/compras/oc1')
+    await screen.findByText('Finca La Tulia')
+    fireEvent.click(boton('Recibir mercancía'))
+    escribir('Cantidad recibida: Café pergamino 5 lb', '5')
+    escribir('Cantidad recibida: Crema de cacao, naranja', '2')
+    escribir('Vencimiento: Crema de cacao, naranja', '2027-01-31')
+    // Mientras tanto, otra recepción sin subir agota el café: su línea desaparece del panel.
+    await db.outbox.put({ op_id: 'o9', tipo: 'orden_compra.recibir', datos: { orden_id: 'oc1', recepcion: { id: 'r9', items: [{ orden_item_id: 'i1', cantidad: 20 }] } }, estado: 'pendiente', created_at: '2026-11-20T10:00:00Z' })
+    await waitFor(() => expect(screen.queryByLabelText('Cantidad recibida: Café pergamino 5 lb')).toBeNull())
+    fireEvent.click(boton('Registrar recepción'))
+    expect(await screen.findByText(/recepción registrada/i)).toBeInTheDocument()
+    const d = srv.llamadas[0]![0]!.datos as { recepcion: { items: Array<Record<string, unknown>> } }
+    expect(d.recepcion.items.map((i) => i['orden_item_id'])).toEqual(['i2'])
+  })
+
+  it('[4] el rechazo del servidor sale dentro del formulario, junto al botón, no arriba de la pantalla', async () => {
+    await db.ordenes_compra.put(orden())
+    montar('/compras/oc1')
+    await screen.findByText('Finca La Tulia')
+    fireEvent.click(boton('Registrar pago'))
+    srv.manejadores['orden_compra.pagar'] = () => ({ status: 'error', error: { codigo: 'E_PAGO', mensaje: 'Los pagos superan el total' } })
+    fireEvent.click(boton('Guardar pago'))
+    const formulario = screen.getByRole('form', { name: 'Pago' })
+    expect(await within(formulario).findByText(/los pagos superan el total/i)).toBeInTheDocument()
+  })
+
+  it('[6] mientras no se leen los proveedores no dice «Proveedor sin nombre»', async () => {
+    await db.ordenes_compra.put(orden())
+    vi.spyOn(db.terceros, 'toArray').mockRejectedValue(new Error('IndexedDB no disponible'))
+    montar('/compras')
+    await screen.findByRole('list', { name: 'Compras' })
+    expect(screen.queryByText('Proveedor sin nombre')).toBeNull()
+  })
+
+  it('[7] con la sesión vencida (401) guarda la recepción en el teléfono y lo dice', async () => {
+    await db.ordenes_compra.put(orden())
+    montar('/compras/oc1')
+    await screen.findByText('Finca La Tulia')
+    fireEvent.click(boton('Recibir mercancía'))
+    srv.forzar.push({ clase: 'no_aplicado', http: 401, mensaje: 'JWT expired' })
+    escribir('Cantidad recibida: Café pergamino 5 lb', '8')
+    fireEvent.click(boton('Registrar recepción'))
+    expect(await screen.findByText(/tu sesión venció/i)).toBeInTheDocument()
+    expect(await db.outbox.count()).toBe(1)
+  })
+
+  it('[8] si no se puede leer el catálogo, el panel de recibir avisa que el vencimiento no se comprueba aquí', async () => {
+    await db.ordenes_compra.put(orden())
+    vi.spyOn(db.articulos, 'toArray').mockRejectedValue(new Error('IndexedDB no disponible'))
+    montar('/compras/oc1')
+    await screen.findByText('Finca La Tulia')
+    fireEvent.click(boton('Recibir mercancía'))
+    expect(await screen.findByText(/no se pudo leer el catálogo/i)).toBeInTheDocument()
   })
 })
 

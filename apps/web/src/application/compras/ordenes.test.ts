@@ -267,6 +267,45 @@ describe('fila local tras aplicar la op en línea (la cola de sync_pull la pisa 
   })
 })
 
+describe('[RF-COM-03][RF-COM-05][RF-COM-08] la orden misma aún no se sube (EGM CAM-62 [1])', () => {
+  it('una orden `_pendiente` (registrada sin señal) no ofrece recibir, pagar ni cancelar: el servidor aún no la conoce', () => {
+    const v = construirVista(encargo({ _pendiente: 'op-registrar' }), [])
+    expect(v.ordenSinSubir).toBe(true)
+    expect(acciones(v)).toEqual({ recibir: false, pagar: false, cancelar: false })
+  })
+
+  it('lo mismo si solo está la op `orden_compra.registrar` de esa orden en la outbox', () => {
+    const registrar = op('orden_compra.registrar', { orden: { id: 'oc1' }, items: [] })
+    expect(construirVista(encargo(), [registrar]).ordenSinSubir).toBe(true)
+    expect(construirVista(encargo(), [op('orden_compra.registrar', { orden: { id: 'otra' }, items: [] })]).ordenSinSubir).toBe(false)
+    expect(acciones(construirVista(encargo(), [registrar]))).toEqual({ recibir: false, pagar: false, cancelar: false })
+  })
+
+  it('una orden que ya está en el servidor no se marca', () => {
+    expect(construirVista(encargo(), []).ordenSinSubir).toBe(false)
+  })
+})
+
+describe('[RN-COM-01] líneas sin nada pendiente (EGM CAM-62 [3])', () => {
+  const info = { a1: { controla_vencimiento: false }, a2: { controla_vencimiento: true } }
+  const agotado = () =>
+    construirVista(encargo({ items: [
+      { id: 'i1', articulo_id: 'a1', cantidad: 20, costo_unitario: 30000, cantidad_recibida: 20 },
+      { id: 'i2', articulo_id: 'a2', cantidad: 10, costo_unitario: 10000, cantidad_recibida: 0 },
+    ] }), [])
+
+  it('una cantidad escrita en un ítem que ya se agotó se ignora, no da un error que nadie ve', () => {
+    const f: FormRecepcion = { fecha: HOY, lineas: { i1: { cantidad: '3', lote: '', vencimiento: '' }, i2: { cantidad: '2', lote: '', vencimiento: '2027-01-31' } } }
+    expect(validarRecepcion(f, agotado(), info, HOY)).toEqual({})
+    expect(armarRecepcion(f, agotado(), id).recepcion.items.map((i) => i.orden_item_id)).toEqual(['i2'])
+  })
+
+  it('si solo queda la línea agotada, pide escribir una cantidad', () => {
+    const f: FormRecepcion = { fecha: HOY, lineas: { i1: { cantidad: '3', lote: '', vencimiento: '' } } }
+    expect(validarRecepcion(f, agotado(), info, HOY).general).toMatch(/cantidad/i)
+  })
+})
+
 describe('lista', () => {
   it('ordenesOrdenadas: la más reciente primero y sin las borradas', () => {
     const a = encargo({ id: 'a', fecha: '2026-11-10T00:00:00Z' })
