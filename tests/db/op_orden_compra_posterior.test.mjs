@@ -415,4 +415,28 @@ await test('[RN-COM-04] cancelar una compra de apertura (ya recibida) → E_ESTA
   assert.equal(codigo(r), 'E_ESTADO', JSON.stringify(r));
 });
 
+await test('[RF-COM-03][RF-COM-05] fecha infinita o palabra clave → DATOS_INVALIDOS (nunca se guarda -infinity)', async () => {
+  const e = await encargo();
+  for (const fecha of ['-infinity', 'infinity', 'epoch', 'yesterday']) {
+    const r1 = await aplicar(pagar({ orden_id: e.orden, pagos: [{ medio: 'efectivo', valor: 10, fecha }] }));
+    assert.equal(codigo(r1), 'DATOS_INVALIDOS', `pagar ${fecha} → ${JSON.stringify(r1)}`);
+    const r2 = await aplicar(recibir({ orden_id: e.orden, recepcion: rec([fila(e.items[0], 1)], { fecha }) }));
+    assert.equal(codigo(r2), 'DATOS_INVALIDOS', `recibir ${fecha} → ${JSON.stringify(r2)}`);
+  }
+  assert.equal(num((await one(`select count(*) n from pagos where orden_compra_id=$1`, [e.orden])).n), 0);
+});
+
+await test('[RF-COM-03][RN-COM-03] el estado se valida antes que los campos: E_ESTADO aunque items o motivo sean inválidos', async () => {
+  const cancelada = await encargo();
+  await aplicar(cancelar({ orden_id: cancelada.orden, motivo: 'no llegó' }));
+  const r1 = await aplicar(recibir({ orden_id: cancelada.orden, recepcion: rec([fila(cancelada.items[0], 1)], { fecha: 'basura' }) }));
+  assert.equal(codigo(r1), 'E_ESTADO', JSON.stringify(r1));
+  const r1b = await aplicar(recibir({ orden_id: cancelada.orden, recepcion: rec([]) }));
+  assert.equal(codigo(r1b), 'E_ESTADO', JSON.stringify(r1b));
+  const recibida = await encargo();
+  await aplicar(recibir({ orden_id: recibida.orden, recepcion: rec([fila(recibida.items[0], 20)]) }));
+  const r2 = await aplicar(cancelar({ orden_id: recibida.orden, motivo: '' }));
+  assert.equal(codigo(r2), 'E_ESTADO', JSON.stringify(r2));
+});
+
 console.log(`\n${passed} pruebas pasaron${process.exitCode ? ' (hay fallas)' : ''}`);
