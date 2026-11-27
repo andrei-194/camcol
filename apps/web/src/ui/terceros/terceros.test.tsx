@@ -386,8 +386,7 @@ describe('[RF-TER-04][E14] posible duplicado al crear, con conexión (T-M3-02)',
     conDuplicado()
     llenarProveedor()
     expect(await screen.findByText(/posible duplicado/i)).toBeInTheDocument()
-    expect(screen.getByText(/Don Pacho R\./)).toBeInTheDocument()
-    expect(screen.getByText(/3001234567/)).toBeInTheDocument()
+    expect(screen.getByText(/3001234567 · Zarzal/)).toBeInTheDocument() // teléfono y municipio del parecido
     expect(screen.getByRole('button', { name: 'Usar a Don Pacho R.' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Crear de todos modos' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /decidir después en pendientes/i })).toHaveAttribute('href', '/pendientes')

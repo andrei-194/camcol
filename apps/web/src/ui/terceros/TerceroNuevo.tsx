@@ -11,6 +11,7 @@ import {
   type RolForm,
 } from '../../application/terceros/terceros'
 import { uuidV7 } from '../../lib/uuid'
+import type { Resolucion } from '../../infra/sync/pendientesService'
 import { ErrorDominio, RequiereConexionError, type ResultadoCommit } from '../../infra/sync/writer'
 import { Aviso } from '../componentes/Aviso'
 import { Boton, BotonEnlace, CLASES_ENLACE } from '../componentes/Boton'
@@ -24,14 +25,35 @@ const ROLES: Array<{ valor: Exclude<RolForm, ''>; texto: string }> = [
   { valor: 'ambos', texto: 'Ambos' },
 ]
 
+interface Candidato {
+  id: string
+  nombre?: string
+  telefono?: string
+  municipio?: string
+}
+
+type DatosNuevo = ReturnType<typeof armarDatos>
+
 type Resultado =
-  | { tipo: 'aplicado' }
+  | { tipo: 'aplicado'; usado?: string }
   | { tipo: 'encolado'; aviso?: string; fotoFallo?: boolean }
-  | { tipo: 'revision'; encolada: boolean; candidatos: Array<{ nombre?: string; telefono?: string }> }
+  /** La decisión quedó guardada, pero no se pudo subir: sigue pendiente. */
+  | { tipo: 'sigue' }
+  | {
+      tipo: 'revision'
+      /** Op en la cola (proveedor) que espera la decisión; sin ella (cliente, solo con conexión) no se guardó nada. */
+      opId?: string
+      candidatos: Candidato[]
+      datos: DatosNuevo
+      id: string
+    }
+
+const candidatosDe = (c: unknown[]): Candidato[] => c.filter((x): x is Candidato => !!x && typeof (x as Candidato).id === 'string')
+const textoCandidato = (c: Candidato) => c.nombre || 'sin nombre'
 
 /** Alta de cliente, proveedor o ambos (RF-TER-01/03/05). Proveedor: offline; cliente: solo con conexión (D-009). */
 export function TerceroNuevo() {
-  const { escritor, adjuntos } = usePendientesCtx()
+  const { escritor, adjuntos, servicio } = usePendientesCtx()
   const [form, setForm] = useState<FormTercero>(FORM_VACIO)
   const [errores, setErrores] = useState<ErroresForm>({})
   const [archivo, setArchivo] = useState<File | null>(null)
@@ -91,8 +113,57 @@ export function TerceroNuevo() {
       }
       if (r.estado === 'aplicada') setResultado({ tipo: 'aplicado' })
       else if (r.estado === 'encolada') setResultado({ tipo: 'encolado', aviso: r.aviso, fotoFallo })
-      else
-        setResultado({ tipo: 'revision', encolada: r.encolada, candidatos: r.candidatos as Array<{ nombre?: string; telefono?: string }> })
+      else setResultado({ tipo: 'revision', opId: r.encolada ? r.op_id : undefined, candidatos: candidatosDe(r.candidatos), datos, id })
+    } catch (err) {
+      if (err instanceof RequiereConexionError) setAviso('Requiere conexión. Los clientes solo se crean con internet; no se guardó nada.')
+      else if (err instanceof ErrorDominio) setAviso(err.message)
+      else setAviso('No se pudo guardar. Intenta de nuevo.')
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  /**
+   * Decide un posible duplicado sin salir de la pantalla (RF-TER-04). Con la op en la cola (proveedor): escribe la
+   * resolución en ella y la sube. Sin op (cliente, solo con conexión): vuelve a enviar el alta con la resolución.
+   */
+  async function decidir(r: Extract<Resultado, { tipo: 'revision' }>, resolucion: Resolucion, usado?: string) {
+    setAviso(null)
+    setEnviando(true)
+    try {
+      if (r.opId) {
+        await servicio.resolver(r.opId, resolucion)
+        const s = (await servicio.subir([r.opId])).resultados[0]
+        if (s?.status === 'ok' || s?.status === 'ya_aplicada') setResultado({ tipo: 'aplicado', usado })
+        else if (s?.status === 'error') setAviso(s.error?.mensaje ?? 'El servidor rechazó la operación.')
+        else if (s?.status === 'revision') setAviso('Todavía hay un parecido. Elige otra opción.')
+        else setResultado({ tipo: 'sigue' })
+        return
+      }
+      if (!escritor) {
+        setAviso('La aplicación aún no está lista. Intenta de nuevo.')
+        return
+      }
+      const c = await escritor.commit({
+        tipo: 'tercero.crear',
+        datos: { ...r.datos, resolucion },
+        filasLocales: [{ tabla: 'terceros', fila: filaLocal(r.datos) }],
+        soloEnLinea: true, // sin op en la cola solo hay clientes (D-009)
+      })
+      if (c.estado !== 'aplicada') {
+        setAviso(c.estado === 'revision' ? 'Todavía hay un parecido. Elige otra opción.' : 'No se pudo guardar. Intenta de nuevo.')
+        return
+      }
+      let fotoFallo = false
+      if (archivo && adjuntos) {
+        try {
+          await adjuntos.guardar({ opId: c.op_id, entidad: 'tercero', entidadId: r.id, archivo })
+          await adjuntos.subirListas().catch(() => undefined)
+        } catch {
+          fotoFallo = true
+        }
+      }
+      setResultado(fotoFallo ? { tipo: 'encolado', aviso: 'La foto no se pudo guardar.' } : { tipo: 'aplicado', usado })
     } catch (err) {
       if (err instanceof RequiereConexionError) setAviso('Requiere conexión. Los clientes solo se crean con internet; no se guardó nada.')
       else if (err instanceof ErrorDominio) setAviso(err.message)
@@ -105,7 +176,18 @@ export function TerceroNuevo() {
   if (resultado) {
     return (
       <Pagina titulo="Nuevo tercero" volverA="/terceros">
-        {resultado.tipo === 'aplicado' && <Aviso>Tercero guardado.</Aviso>}
+        {resultado.tipo === 'aplicado' && (
+          <Aviso>{resultado.usado ? `Listo: se usó a ${resultado.usado}. No se creó otro tercero.` : 'Tercero guardado.'}</Aviso>
+        )}
+        {resultado.tipo === 'sigue' && (
+          <Aviso tono="advertencia">
+            Tu decisión quedó guardada en este teléfono, pero sin conexión: sigue pendiente. Se sube cuando pulses «Subir seleccionados» en{' '}
+            <Link to="/pendientes" className={CLASES_ENLACE}>
+              Pendientes
+            </Link>
+            .
+          </Aviso>
+        )}
         {resultado.tipo === 'encolado' && (
           <Aviso tono="advertencia">
             Guardado en este teléfono. Se sube cuando pulses «Subir seleccionados» en{' '}
@@ -119,27 +201,38 @@ export function TerceroNuevo() {
         {resultado.tipo === 'revision' && (
           <Aviso tono="advertencia">
             <p className="font-medium">Posible duplicado: ya existe algo parecido.</p>
-            <ul className="my-2">
-              {resultado.candidatos.map((c, i) => (
-                <li key={i}>
-                  {c.nombre}
-                  {c.telefono ? ` · ${c.telefono}` : ''}
+            <p>{resultado.opId ? 'Elige qué hacer antes de que se guarde.' : 'No se guardó nada. Revisa si es la misma persona.'}</p>
+            <ul className="my-2 flex flex-col gap-3">
+              {resultado.candidatos.map((c) => (
+                <li key={c.id} className="flex flex-col gap-2">
+                  <span>
+                    {textoCandidato(c)}
+                    {c.telefono ? ` · ${c.telefono}` : ''}
+                    {c.municipio ? ` · ${c.municipio}` : ''}
+                  </span>
+                  {resultado.opId ? (
+                    <Boton disabled={enviando} onClick={() => void decidir(resultado, { tipo: 'usar_existente', tercero_id: c.id }, textoCandidato(c))}>
+                      {`Usar a ${textoCandidato(c)}`}
+                    </Boton>
+                  ) : (
+                    <BotonEnlace to={`/terceros/${c.id}`}>{`Abrir a ${textoCandidato(c)}`}</BotonEnlace>
+                  )}
                 </li>
               ))}
             </ul>
-            {resultado.encolada ? (
-              <p>
-                Quedó guardado en este teléfono. Decide qué hacer en{' '}
+            <Boton variante="secundario" disabled={enviando} onClick={() => void decidir(resultado, { tipo: 'crear_igual' })}>
+              Crear de todos modos
+            </Boton>
+            {resultado.opId && (
+              <p className="mt-2">
                 <Link to="/pendientes" className={CLASES_ENLACE}>
-                  Pendientes
+                  Decidir después en Pendientes
                 </Link>
-                .
               </p>
-            ) : (
-              <p>No se guardó. Revisa si es la misma persona y vuelve a intentar; también puedes verlo en Pendientes.</p>
             )}
           </Aviso>
         )}
+        {aviso && <Aviso tono="error">{aviso}</Aviso>}
         <BotonEnlace to="/terceros">Ir a la lista</BotonEnlace>
         <Boton
           variante="secundario"

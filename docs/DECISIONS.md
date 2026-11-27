@@ -480,3 +480,12 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Compra aún sin subir:** una orden registrada sin señal (`_pendiente` o con su `orden_compra.registrar` en la outbox) no ofrece recibir, pagar ni cancelar: el servidor aún no la conoce y respondería `E_REF`. La pantalla pide subirla primero en Pendientes.
 - **Fila local al aplicar:** el cambio se suma a la fila que haya en Dexie en ese momento (transacción que la relee), no a la copia del render, para no pisar un pull que llegó mientras se esperaba al servidor. Si no se puede guardar, la pantalla lo dice y pide «Actualizar»; no se reenvía.
 - **Límite conocido (EGM de CAM-62):** al subir una op desde Pendientes, la outbox la borra y la fila local se pone al día con el pull que lanza la misma pantalla de Pendientes. Si ese pull falla justo entonces, la vista vuelve un momento a los valores viejos de recibido y pagado hasta el siguiente pull; el servidor sigue frenando todo exceso (`E_SOBRE_RECEPCION`, `E_PAGO`).
+
+## D-020 · Decidir un posible duplicado al crear un tercero (T-M3-02, CAM-51) — 2026-11-26
+
+- **Hallazgo:** el servidor ya detecta el parecido (`detectar_duplicados_tercero`, 0007) y la op vuelve en `revision`. Pero un **cliente** (solo con conexión, D-009) no se encola: la pantalla decía «vuelve a intentar» y reintentar devolvía la misma revisión, sin forma de crearlo. Un proveedor quedaba en Pendientes, con la decisión en otra pantalla.
+- **Decisión:** el aviso es la respuesta de revisión del servidor, sin contrato nuevo (PLAN §5.2: «UI de decisión; reenviar con resolucion»). No hay una consulta previa aparte: la fuente única es el servidor, sin portar la similitud de trigramas al cliente.
+  - **Proveedor** (la op ya está en la cola en `revision`): «Usar a …» o «Crear de todos modos» escriben la `resolucion` en esa op y la suben al instante; «Decidir después en Pendientes» deja todo como estaba.
+  - **Cliente** (nada guardado): «Abrir a …» lleva a la ficha del existente; «Crear de todos modos» reenvía el alta con `resolucion: crear_igual`. La foto se guarda con la op que sí crea al tercero.
+  - Sin conexión no hay aviso previo (el servidor no responde); se resuelve al subir en Pendientes, como en [E14].
+- **Sin cambios** en SPEC, PLAN ni servidor.
