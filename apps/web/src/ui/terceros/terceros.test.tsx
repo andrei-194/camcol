@@ -472,4 +472,88 @@ describe('[RF-TER-04][E14] posible duplicado al crear, con conexión (T-M3-02)',
     expect(guardar).toHaveBeenCalledTimes(1)
     expect(guardar.mock.calls[0]![0]).toMatchObject({ entidad: 'tercero' })
   })
+
+  const conFoto = (rol: 'Proveedor' | 'Cliente') => {
+    montar('/terceros/nuevo')
+    fireEvent.click(screen.getByRole('radio', { name: rol }))
+    escribir('Nombre', 'Don Pacho')
+    if (rol === 'Cliente') fireEvent.click(screen.getByRole('checkbox', { name: /autoriza.*datos/i }))
+    fireEvent.change(screen.getByLabelText(/foto/i), { target: { files: [new File(['x'], 'foto.jpg', { type: 'image/jpeg' })] } })
+    fireEvent.click(screen.getByRole('button', { name: /guardar/i }))
+  }
+
+  it('[RF-TER-04] proveedor con foto, «Usar a …»: la foto no queda huérfana apuntando a un tercero que no existe', async () => {
+    conDuplicado()
+    conFoto('Proveedor')
+    expect(await screen.findByText(/posible duplicado/i)).toBeInTheDocument()
+    expect(guardar).not.toHaveBeenCalled() // aún no se sabe a qué tercero pertenece
+    fireEvent.click(screen.getByRole('button', { name: 'Usar a Don Pacho R.' }))
+    expect(await screen.findByText(/se usó a don pacho r\./i)).toBeInTheDocument()
+    expect(guardar).not.toHaveBeenCalled()
+    expect(screen.getByText(/la foto no se guardó/i)).toBeInTheDocument() // se dice, no se pierde en silencio
+  })
+
+  it('[RF-TER-04] proveedor con foto, «Crear de todos modos»: la foto se guarda con el tercero que sí se creó', async () => {
+    conDuplicado()
+    conFoto('Proveedor')
+    fireEvent.click(await screen.findByRole('button', { name: 'Crear de todos modos' }))
+    expect(await screen.findByText(/tercero guardado/i)).toBeInTheDocument()
+    const op = srv.llamadas[0]![0]!
+    expect(guardar).toHaveBeenCalledTimes(1)
+    expect(guardar.mock.calls[0]![0]).toMatchObject({ opId: op.op_id, entidad: 'tercero', entidadId: (op.datos as { id: string }).id })
+  })
+
+  it('[RF-TER-04] proveedor con foto: el aviso dice que la foto solo se guarda si se crea aquí', async () => {
+    conDuplicado()
+    conFoto('Proveedor')
+    expect(await screen.findByText(/la foto se guarda solo si creas el tercero aquí/i)).toBeInTheDocument()
+  })
+
+  it('[RF-TER-04] proveedor: si el servidor sigue viendo un parecido, lo dice y deja elegir otra opción', async () => {
+    conDuplicado()
+    llenarProveedor()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.manejadores['tercero.crear'] = () => ({ status: 'revision', resultado: { candidatos: [CANDIDATO] } })
+    fireEvent.click(crear)
+    expect(await screen.findByText(/todavía hay un parecido/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Crear de todos modos' })).toBeEnabled()
+  })
+
+  it('[RF-TER-04] proveedor: un 5xx o 401 al decidir no se presenta como falta de señal', async () => {
+    conDuplicado()
+    llenarProveedor()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.forzar.push({ clase: 'no_aplicado', http: 401, mensaje: 'Sesión vencida' })
+    fireEvent.click(crear)
+    expect(await screen.findByText(/volver a entrar|sesión/i)).toBeInTheDocument()
+    expect(screen.queryByText(/sin conexión: sigue pendiente/i)).toBeNull()
+    expect((await db.outbox.toArray())[0]!.estado).toBe('pendiente') // nada se pierde
+  })
+
+  it('[RF-TER-04] cliente: si la respuesta no llega al decidir, no afirma que no se guardó nada', async () => {
+    conDuplicado()
+    llenarCliente()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.perderRespuesta = true
+    fireEvent.click(crear)
+    expect(await screen.findByText(/no se pudo confirmar/i)).toBeInTheDocument()
+    expect(screen.queryByText(/no se guardó nada\.$/i)).toBeNull()
+  })
+
+  it('[RF-TER-04] cliente: si el servidor sigue viendo un parecido al decidir, lo dice', async () => {
+    conDuplicado()
+    llenarCliente()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.manejadores['tercero.crear'] = () => ({ status: 'revision', resultado: { candidatos: [CANDIDATO] } })
+    fireEvent.click(crear)
+    expect(await screen.findByText(/todavía hay un parecido/i)).toBeInTheDocument()
+  })
+
+  it('[RF-TER-04] cliente: si la foto no se puede guardar tras crear, lo avisa', async () => {
+    conDuplicado()
+    conFoto('Cliente')
+    guardar.mockRejectedValueOnce(new Error('sin espacio'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Crear de todos modos' }))
+    expect(await screen.findByText(/la foto no se pudo guardar/i)).toBeInTheDocument()
+  })
 })
