@@ -38,7 +38,7 @@ type Resultado =
   | { tipo: 'aplicado'; usado?: string; nota?: string }
   | { tipo: 'encolado'; aviso?: string; fotoFallo?: boolean }
   /** La decisión quedó guardada, pero no se pudo subir: sigue pendiente. */
-  | { tipo: 'sigue'; sesion?: boolean }
+  | { tipo: 'sigue'; sesion?: boolean; fotoFallo?: boolean }
   | {
       tipo: 'revision'
       /** Op en la cola (proveedor) que espera la decisión; sin ella (cliente, solo con conexión) no se guardó nada. */
@@ -46,6 +46,8 @@ type Resultado =
       candidatos: Candidato[]
       datos: DatosNuevo
       id: string
+      /** El alta se envió y no llegó la respuesta: puede que el servidor ya lo haya creado. */
+      incierto?: boolean
     }
 
 const candidatosDe = (c: unknown[]): Candidato[] => c.filter((x): x is Candidato => !!x && typeof (x as Candidato).id === 'string')
@@ -152,7 +154,11 @@ export function TerceroNuevo() {
           else setResultado({ tipo: 'aplicado', usado, nota: (await guardarFoto(r.opId, r.id)) ? undefined : 'La foto no se pudo guardar.' })
         } else if (s?.status === 'error') setAviso(s.error?.mensaje ?? 'El servidor rechazó la operación.')
         else if (s?.status === 'revision') setAviso('Todavía hay un parecido. Elige otra opción.')
-        else setResultado({ tipo: 'sigue', sesion: s?.status === 'no_aplicado' })
+        else {
+          // La decisión de crear queda en la cola y el tercero sí se creará: la foto se guarda con su op.
+          const fotoOk = resolucion.tipo !== 'crear_igual' || !archivo || (await guardarFoto(r.opId, r.id))
+          setResultado({ tipo: 'sigue', sesion: s?.status === 'no_aplicado', fotoFallo: !fotoOk })
+        }
         return
       }
       if (!escritor) {
@@ -170,10 +176,13 @@ export function TerceroNuevo() {
         return
       }
       const fotoOk = !archivo || (await guardarFoto(c.op_id, r.id))
-      setResultado(fotoOk ? { tipo: 'aplicado', usado } : { tipo: 'encolado', aviso: 'La foto no se pudo guardar.' })
+      setResultado({ tipo: 'aplicado', usado, nota: fotoOk ? undefined : 'La foto no se pudo guardar.' })
     } catch (err) {
       // El servidor pudo aplicar el alta y perderse la respuesta: no se afirma que no se guardó nada.
-      if (err instanceof RequiereConexionError) setAviso('Requiere conexión. No se pudo confirmar si el tercero se creó: revisa la lista de terceros antes de reintentar.')
+      if (err instanceof RequiereConexionError) {
+        setAviso('Requiere conexión. No se pudo confirmar si el tercero se creó: revisa la lista de terceros antes de reintentar.')
+        setResultado({ ...r, incierto: true })
+      }
       else if (err instanceof ErrorDominio) setAviso(err.message)
       else setAviso('No se pudo guardar. Intenta de nuevo.')
     } finally {
@@ -196,7 +205,7 @@ export function TerceroNuevo() {
             <Link to="/pendientes" className={CLASES_ENLACE}>
               Pendientes
             </Link>
-            .
+            .{resultado.fotoFallo ? ' La foto no se pudo guardar.' : ''}
           </Aviso>
         )}
         {resultado.tipo === 'encolado' && (
@@ -212,7 +221,13 @@ export function TerceroNuevo() {
         {resultado.tipo === 'revision' && (
           <Aviso tono="advertencia">
             <p className="font-medium">Posible duplicado: ya existe algo parecido.</p>
-            <p>{resultado.opId ? 'Elige qué hacer antes de que se guarde.' : 'No se guardó nada. Revisa si es la misma persona.'}</p>
+            <p>
+              {resultado.opId
+                ? 'Elige qué hacer antes de que se guarde.'
+                : resultado.incierto
+                  ? 'Puede que ya se haya creado. Revisa la lista antes de crearlo otra vez.'
+                  : 'No se guardó nada. Revisa si es la misma persona.'}
+            </p>
             {resultado.opId && archivo && <p>La foto se guarda solo si creas el tercero aquí.</p>}
             <ul className="my-2 flex flex-col gap-3">
               {resultado.candidatos.map((c) => (
@@ -252,6 +267,7 @@ export function TerceroNuevo() {
             setForm(FORM_VACIO)
             setArchivo(null)
             setResultado(null)
+            setAviso(null)
           }}
         >
           Crear otro
