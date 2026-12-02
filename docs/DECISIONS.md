@@ -493,9 +493,14 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 
 ## D-021 · Editar y borrar terceros (T-M3-03, CAM-52) — 2026-12-01
 
-- **Vía de escritura:** `UPDATE` directo con RLS, solo online, igual que el catálogo (PLAN §3 y §5). Sin op en `aplicar_ops` ni migración: nada de esto se encola (D-009).
+- **Vía de escritura:** `UPDATE` directo con RLS, solo online, igual que el catálogo (PLAN §2 principio 3 y §4.5). Sin op en `aplicar_ops` ni migración: nada de esto se encola (D-009).
 - **Reglas** (SPEC RF-TER-06, E19): edición de todos los datos de contacto y los roles con las validaciones del alta; nunca sin rol; cliente exige consentimiento y este no se borra; documento repetido (`23505`) se rechaza con mensaje.
-- **Borrar es lógico** (`deleted_at`) y se permite aunque el tercero tenga pedidos o compras, con confirmación: no rompe referencias y los documentos son inmutables (RN-DOC-01). Se descartó bloquear por pedidos abiertos: para dejar de venderle a alguien basta con que no salga en los selectores.
+- **Borrar es lógico** (`deleted_at`) y se permite aunque el tercero tenga pedidos o compras, con confirmación: no rompe referencias y los documentos son inmutables (RN-DOC-02). Se descartó bloquear por pedidos abiertos: para dejar de venderle a alguien basta con que no salga en los selectores.
 - **Hallazgo:** `useTerceros` devolvía también los borrados. Se filtran en la lista, el detalle y los selectores que lean terceros (el catálogo y compras ya filtraban `deleted_at`).
 - **Sin conexión o ⏳ sin subir:** no se edita ni se borra.
+- **Alternativas descartadas (EGM de CAM-52):** una op `tercero.editar` en `aplicar_ops` (contrato, migración y outbox para algo que nunca se encola); un trigger `BEFORE UPDATE` que proteja consentimiento y rol (migración nueva para dos socios de confianza; se reabre si los socios lo piden); «archivar» con restaurar (el índice único del documento chocaría con un duplicado).
+- **Datos desactualizados:** la edición envía solo las columnas que el usuario cambió y nunca `consentimiento_*` ni `lista_precio_id`; «nunca sin rol» y «el consentimiento no se borra» son reglas de la app (el servidor solo impone la CHECK de rol de 0001).
+- **Históricos:** pedidos y compras leen al tercero actual; solo `documentos` guarda copia. El detalle de un tercero borrado sigue siendo alcanzable desde un pedido y los selectores no lo ofrecen.
+- **Riesgos aceptados:** límites en SPEC L9 (supresión definitiva manual, sin revisar duplicados al editar, gana el último que guarda, `E_REF` en una compra encolada).
+- **Revisión EGM:** informes en `docs/revisiones/spec/CAM-52-*`. Sin Blocker; los diez Major se cierran con este conjunto mínimo. Quedan fuera por sobreingeniería: partir RF-TER-06 en tres, E19a..d, trigger, op `tercero.editar`, restaurar y revocación del consentimiento.
 
