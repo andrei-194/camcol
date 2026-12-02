@@ -23,6 +23,7 @@ export function Terceros() {
   const carga = useTerceros(db)
   const [texto, setTexto] = useState('')
   const [rol, setRol] = useState<FiltroRol>('todos')
+  const vivos = carga.fase === 'listo' ? carga.terceros.filter((t) => !t['deleted_at']).length : 0
   const visibles = useMemo(() => (carga.fase === 'listo' ? filtrarTerceros(carga.terceros, texto, rol) : []), [carga, texto, rol])
 
   return (
@@ -40,10 +41,10 @@ export function Terceros() {
       <Segmentos etiqueta="Filtrar por rol" opciones={FILTROS} valor={rol} alCambiar={setRol} />
       {carga.fase === 'cargando' && <p role="status">Cargando…</p>}
       {carga.fase === 'error' && <Aviso tono="error">No se pudieron leer los terceros de este teléfono.</Aviso>}
-      {carga.fase === 'listo' && carga.terceros.length === 0 && (
+      {carga.fase === 'listo' && vivos === 0 && (
         <Aviso>Aún no hay terceros. Crea el primero con «Nuevo tercero».</Aviso>
       )}
-      {carga.fase === 'listo' && carga.terceros.length > 0 && visibles.length === 0 && <Aviso>Sin resultados para esa búsqueda.</Aviso>}
+      {carga.fase === 'listo' && vivos > 0 && visibles.length === 0 && <Aviso>Sin resultados para esa búsqueda.</Aviso>}
       {visibles.length > 0 && (
         <ul className="rounded-tarjeta bg-superficie px-4">
           {visibles.map((t) => (

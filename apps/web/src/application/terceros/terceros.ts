@@ -204,3 +204,15 @@ export function cambiosTercero(original: Tercero, form: FormTercero, ahora: Date
   }
   return cambios
 }
+
+/** Lo que el servidor ya aceptó, para reflejarlo en el teléfono sin esperar al pull: las columnas y, si cambiaron, los roles. */
+export function parcheLocal(original: Tercero, cambios: Record<string, unknown>): Record<string, unknown> {
+  const parche = { ...cambios }
+  if ('es_cliente' in cambios || 'es_proveedor' in cambios) {
+    const antes = formDeTercero(original).rol
+    const cliente = 'es_cliente' in cambios ? !!cambios['es_cliente'] : esCliente(antes)
+    const proveedor = 'es_proveedor' in cambios ? !!cambios['es_proveedor'] : esProveedor(antes)
+    parche['roles'] = [...(cliente ? ['cliente'] : []), ...(proveedor ? ['proveedor'] : [])]
+  }
+  return parche
+}

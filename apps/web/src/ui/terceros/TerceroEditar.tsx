@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTercerosApi } from '../../application/terceros/contexto'
-import { cambiosTercero, formDeTercero, validarForm, type ErroresForm, type FormTercero } from '../../application/terceros/terceros'
+import { cambiosTercero, formDeTercero, parcheLocal, validarForm, type ErroresForm, type FormTercero } from '../../application/terceros/terceros'
 import type { Tercero } from '../../infra/db/db'
 import { Aviso } from '../componentes/Aviso'
 import { Boton, CLASES_ENLACE } from '../componentes/Boton'
@@ -70,6 +70,7 @@ export function TerceroEditar() {
 }
 
 function FormularioEdicion({ original }: { original: Tercero }) {
+  const { db } = usePendientesCtx()
   const navegar = useNavigate()
   const { api, refrescar } = useTercerosApi()
   const [form, setForm] = useState<FormTercero>(() => formDeTercero(original))
@@ -77,6 +78,13 @@ function FormularioEdicion({ original }: { original: Tercero }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const [enviando, setEnviando] = useState(false)
   const ocupado = useRef(false)
+  const montado = useRef(true)
+  useEffect(() => {
+    montado.current = true
+    return () => {
+      montado.current = false
+    }
+  }, [])
 
   async function guardar(e: FormEvent) {
     e.preventDefault()
@@ -99,12 +107,14 @@ function FormularioEdicion({ original }: { original: Tercero }) {
     try {
       const r = await api.editarTercero(original.id, cambios)
       if (r.ok) {
-        await refrescar().catch(() => undefined) // el cambio ya está en el servidor; el pull es solo para ver lo nuevo
-        navegar(`/terceros/${original.id}`, { state: { aviso: 'Cambios guardados.' } })
+        // Lo que el servidor aceptó se ve ya en el teléfono; el pull solo reconcilia y no bloquea la pantalla.
+        await db.terceros.update(original.id, parcheLocal(original, cambios))
+        void refrescar().catch(() => undefined)
+        if (montado.current) navegar(`/terceros/${original.id}`, { state: { aviso: 'Cambios guardados.' } })
         return
       }
       setAviso(r.mensaje)
-      if (r.motivo === 'no_disponible') await refrescar().catch(() => undefined)
+      if (r.motivo === 'no_disponible') void refrescar().catch(() => undefined)
     } finally {
       ocupado.current = false
       setEnviando(false)

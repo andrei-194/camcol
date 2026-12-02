@@ -48,11 +48,20 @@ async function intentar(f: () => PromiseLike<{ error: ErrorServidor | null }>): 
   }
 }
 
-/** Quita lo que nunca debe viajar en una edición: la lista de precios y cualquier baja del consentimiento. */
+/** Únicas columnas que una edición puede tocar. El consentimiento se trata aparte: solo se concede, nunca se baja. */
+const EDITABLES = [
+  'nombre', 'telefono', 'tipo_documento', 'numero_documento', 'municipio', 'vereda', 'direccion',
+  'latitud', 'longitud', 'productos_ofrecidos', 'notas', 'es_cliente', 'es_proveedor',
+] as const
+
 function columnasSeguras(cambios: CambiosTercero): CambiosTercero {
-  const { lista_precio_id: _lista, consentimiento_datos: dado, consentimiento_en: fecha, ...resto } = cambios
-  void _lista
-  return dado === true && typeof fecha === 'string' ? { ...resto, consentimiento_datos: true, consentimiento_en: fecha } : resto
+  const limpio: CambiosTercero = {}
+  for (const k of EDITABLES) if (k in cambios) limpio[k] = cambios[k]
+  if (cambios['consentimiento_datos'] === true && typeof cambios['consentimiento_en'] === 'string') {
+    limpio['consentimiento_datos'] = true
+    limpio['consentimiento_en'] = cambios['consentimiento_en']
+  }
+  return limpio
 }
 
 export function crearTercerosApi(cliente: SupabaseClient): TercerosApi {

@@ -503,4 +503,6 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Históricos:** pedidos y compras leen al tercero actual; solo `documentos` guarda copia. El detalle de un tercero borrado sigue siendo alcanzable desde un pedido y los selectores no lo ofrecen.
 - **Riesgos aceptados:** límites en SPEC L9 (supresión definitiva manual, sin revisar duplicados al editar, gana el último que guarda, `E_REF` en una compra encolada).
 - **Revisión EGM:** informes en `docs/revisiones/spec/CAM-52-*`. Sin Blocker; los diez Major se cierran con este conjunto mínimo. Quedan fuera por sobreingeniería: partir RF-TER-06 en tres, E19a..d, trigger, op `tercero.editar`, restaurar y revocación del consentimiento.
+- **Lo guardado se ve al instante (EGM de CAM-52):** tras un `UPDATE` aceptado, la edición o el borrado se aplican a la fila local y el pull se pide en segundo plano solo para reconciliar (`actualizar()` no avisa si falla). El detalle sigue a Dexie en vivo. Solo viajan las columnas de una lista blanca.
+- **`productos_ofrecidos` no se limpia al quitar el rol proveedor:** editar no destruye datos, igual que el consentimiento; el detalle lo sigue mostrando.
 

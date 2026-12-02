@@ -1,3 +1,4 @@
+import { liveQuery } from 'dexie'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useTercerosApi } from '../../application/terceros/contexto'
@@ -37,15 +38,20 @@ export function TerceroDetalle() {
   const ocupado = useRef(false)
 
   useEffect(() => {
-    let vigente = true
-    db.terceros
-      .get(id)
-      .then((t) => vigente && setEstado({ fase: 'listo', t }))
-      .catch(() => vigente && setEstado({ fase: 'error' }))
-    return () => {
-      vigente = false
-    }
+    // En vivo: si el pull marca borrado al tercero que se está viendo, la pantalla lo refleja sola.
+    const sub = liveQuery(() => db.terceros.get(id)).subscribe({
+      next: (t) => setEstado({ fase: 'listo', t }),
+      error: () => setEstado({ fase: 'error' }),
+    })
+    return () => sub.unsubscribe()
   }, [db, id])
+  const montado = useRef(true)
+  useEffect(() => {
+    montado.current = true
+    return () => {
+      montado.current = false
+    }
+  }, [])
 
   if (estado.fase !== 'listo' || !estado.t) {
     return (
@@ -82,13 +88,15 @@ export function TerceroDetalle() {
     try {
       const r = await api.borrarTercero(id)
       if (r.ok) {
-        await refrescar().catch(() => undefined) // el borrado ya está en el servidor; el pull actualiza la lista
-        navegar('/terceros', { state: { aviso: 'Tercero borrado.' } })
+        // El borrado se ve ya en el teléfono; el pull solo reconcilia y no bloquea la pantalla.
+        await db.terceros.update(id, { deleted_at: new Date().toISOString() })
+        void refrescar().catch(() => undefined)
+        if (montado.current) navegar('/terceros', { state: { aviso: 'Tercero borrado.' } })
         return
       }
       setConfirmando(false)
       setAviso(r.mensaje)
-      if (r.motivo === 'no_disponible') await refrescar().catch(() => undefined)
+      if (r.motivo === 'no_disponible') void refrescar().catch(() => undefined)
     } finally {
       ocupado.current = false
       setBorrando(false)
