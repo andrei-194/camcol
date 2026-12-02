@@ -506,3 +506,13 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Lo guardado se ve al instante (EGM de CAM-52):** tras un `UPDATE` aceptado, la edición o el borrado se aplican a la fila local y el pull se pide en segundo plano solo para reconciliar (`actualizar()` no avisa si falla). El detalle sigue a Dexie en vivo. Solo viajan las columnas de una lista blanca.
 - **`productos_ofrecidos` no se limpia al quitar el rol proveedor:** editar no destruye datos, igual que el consentimiento; el detalle lo sigue mostrando.
 
+## D-022 · Pantalla «Nuevo pedido» (T-M4-02, CAM-56) — 2026-12-02
+
+- **Sin cambios** en SPEC, PLAN ni servidor: `pedido_venta.crear` (0010) ya cumple RF-VEN-01/02/03/08. Solo con conexión (D-009): nunca se encola.
+- **Cliente:** buscador local de clientes vivos (nombre, teléfono o documento) y toque sobre el resultado. «Cliente nuevo» pide nombre, teléfono y consentimiento (RF-TER-05); la dirección de entrega se pide en el pedido, no en el cliente. Si el servidor devuelve un posible duplicado (`revision`), se decide en la pantalla («Usar a …» o «Crear de todos modos») y se reenvía con `resolucion` dentro de `cliente_nuevo`; no se guarda nada antes.
+- **Ítems (RNF-UX-05):** el catálogo activo se muestra como botones «Agregar …»: un toque agrega el artículo con cantidad 1 y otro toque suma 1. Cantidad y descuento % se editan en la línea. Con cliente existente y 3 ítems a precio de lista son 6 acciones: buscar, elegir cliente, 3 artículos y «Crear pedido».
+- **Precio:** vista previa con `precioPara` (lista del cliente, con respaldo en la pública, escalón por cantidad). Sin precio no se puede agregar el artículo (`E_PRECIO` en el servidor). Al cambiar el cliente se recalculan los precios. El servidor decide el precio real y avisa `PRECIO_CAMBIO`.
+- **Totales:** vista previa con `calcularTotales`; si el descuento global supera el subtotal, no se envía (RF-VEN-03).
+- **Valores por defecto:** origen WhatsApp (el caso de E3; también `web` y `manual`), entrega `transportadora`, envíos en 0. Dirección y municipio de entrega parten de los del cliente.
+- **Resultado:** el pedido nace `recibido` y se acepta aunque falte stock ([E5]); las advertencias `STOCK` y `PRECIO_CAMBIO` se muestran en lenguaje claro. Se escribe una fila local en `pedidos_venta` con la forma del pull (ítems embebidos) para verlo al instante, y el pull corre en segundo plano (lección de D-021). Sin conexión dice «Requiere conexión» y conserva lo escrito.
+
