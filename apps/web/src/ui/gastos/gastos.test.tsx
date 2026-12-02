@@ -420,14 +420,20 @@ describe('revisión de T-M5-05: gasto con conexión, foco, límites y estados', 
   })
 
   it('el total del mes no cuenta el mes anterior, también en enero (el mes anterior es diciembre del año anterior)', async () => {
-    const hoy = hoyBogota()
-    await db.gastos.bulkPut([
-      { id: 'a', fecha: hoy, categoria: 'Otros', valor: 5000 },
-      { id: 'b', fecha: mesAnteriorDe(hoy), categoria: 'Otros', valor: 99999 },
-      { id: 'c', fecha: mesAnteriorDe(`${Number(hoy.slice(0, 4)) + 1}-01-20`), categoria: 'Otros', valor: 77777 },
-    ])
-    montar('/gastos')
-    const total = await screen.findByLabelText('Total de gastos del mes')
-    expect(total.querySelector('data[value="5000"]')).not.toBeNull()
+    // Fecha fija: con la real, la prueba dependía del mes en que se corriera (en diciembre fallaba).
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-10T17:00:00Z') })
+    try {
+      const hoy = hoyBogota()
+      expect(hoy).toBe('2027-01-10')
+      await db.gastos.bulkPut([
+        { id: 'a', fecha: hoy, categoria: 'Otros', valor: 5000 },
+        { id: 'b', fecha: mesAnteriorDe(hoy), categoria: 'Otros', valor: 99999 }, // 2026-12-15
+      ])
+      montar('/gastos')
+      const total = await screen.findByLabelText('Total de gastos del mes')
+      expect(total.querySelector('data[value="5000"]')).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
