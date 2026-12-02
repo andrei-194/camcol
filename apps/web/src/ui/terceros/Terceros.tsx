@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { filtrarTerceros, useTerceros, type FiltroRol } from '../../application/terceros/terceros'
 import { Aviso } from '../componentes/Aviso'
 import { BotonEnlace } from '../componentes/Boton'
@@ -19,6 +19,7 @@ const FILTROS: Array<{ valor: FiltroRol; texto: string }> = [
 /** Lista de terceros con búsqueda local instantánea (RF-TER-02): lee Dexie, no necesita red. */
 export function Terceros() {
   const { db } = usePendientesCtx()
+  const { state } = useLocation() as { state: { aviso?: string } | null }
   const carga = useTerceros(db)
   const [texto, setTexto] = useState('')
   const [rol, setRol] = useState<FiltroRol>('todos')
@@ -26,6 +27,7 @@ export function Terceros() {
 
   return (
     <Pagina titulo="Terceros" volverA="/mas">
+      {state?.aviso && <Aviso>{state.aviso}</Aviso>}
       <BotonEnlace to="/terceros/nuevo">Nuevo tercero</BotonEnlace>
       <CampoTexto
         etiqueta="Buscar"

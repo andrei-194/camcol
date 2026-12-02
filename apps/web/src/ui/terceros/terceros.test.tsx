@@ -137,12 +137,11 @@ describe('[RF-TER-01][RF-TER-02] lista y búsqueda local', () => {
     expect(screen.getByRole('link', { name: /nuevo/i })).toHaveAttribute('href', '/terceros/nuevo')
   })
 
-  it('[RF-TER-01] el detalle es de solo lectura (sin editar ni borrar)', async () => {
+  it('[RF-TER-01] el detalle muestra los datos del tercero (editar y borrar: RF-TER-06, en edicion.test)', async () => {
     await sembrar()
     montar('/terceros/t1')
     expect(await screen.findByRole('heading', { level: 1, name: 'Doña María Pérez' })).toBeInTheDocument()
     expect(screen.getByText('3001234567')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /editar|borrar|eliminar/i })).toBeNull()
   })
 
   it('detalle de un id inexistente avisa', async () => {

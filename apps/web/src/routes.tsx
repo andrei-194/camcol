@@ -15,6 +15,7 @@ import { FormularioArticulo } from './ui/catalogo/FormularioArticulo'
 import { ListasPrecio } from './ui/catalogo/ListasPrecio'
 import { Pendientes } from './ui/pendientes/Pendientes'
 import { TerceroDetalle } from './ui/terceros/TerceroDetalle'
+import { TerceroEditar } from './ui/terceros/TerceroEditar'
 import { TerceroNuevo } from './ui/terceros/TerceroNuevo'
 import { Terceros } from './ui/terceros/Terceros'
 import { RequireAuth } from './ui/auth/RequireAuth'
@@ -44,6 +45,7 @@ export function AppRoutes() {
         <Route path="/terceros" element={<Terceros />} />
         <Route path="/terceros/nuevo" element={<TerceroNuevo />} />
         <Route path="/terceros/:id" element={<TerceroDetalle />} />
+        <Route path="/terceros/:id/editar" element={<TerceroEditar />} />
       </Route>
     </Routes>
   )

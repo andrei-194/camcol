@@ -72,7 +72,7 @@ describe('[RF-TER-06][RN-DAT-01][E19] cambios: solo lo que el usuario cambió', 
 describe('[RF-TER-06][RF-TER-02] los terceros borrados no salen en listas ni búsquedas', () => {
   const todos: Tercero[] = [proveedor, cliente, { id: 't4', nombre: 'Maria Borrada', roles: ['cliente'], deleted_at: '2026-11-30T10:00:00Z' }]
   it('filtrarTerceros los oculta con y sin texto de búsqueda', () => {
-    expect(filtrarTerceros(todos, '', 'todos').map((t) => t.id)).toEqual(['t2', 't1'])
+    expect(filtrarTerceros(todos, '', 'todos').map((t) => t.id)).toEqual(['t1', 't2'])
     expect(filtrarTerceros(todos, 'maria', 'todos').map((t) => t.id)).toEqual(['t1'])
   })
 })

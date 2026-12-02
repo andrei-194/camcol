@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { TercerosApiProvider } from '../../application/terceros/contexto'
 import type { TercerosApi } from '../../application/terceros/tercerosApi'
 import { CaminoDB } from '../../infra/db/db'
@@ -14,7 +14,7 @@ import { Terceros } from './Terceros'
 
 let db: CaminoDB
 let api: { [K in keyof TercerosApi]: ReturnType<typeof vi.fn> }
-let refrescar: ReturnType<typeof vi.fn>
+let refrescar: Mock<() => Promise<void>>
 
 beforeEach(async () => {
   db = new CaminoDB('camino', { indexedDB: new IDBFactory(), IDBKeyRange })
@@ -227,7 +227,7 @@ describe('[RF-TER-06][RNF-UX-03][E19] borrar', () => {
     expect(await screen.findByText(/tercero borrado/i)).toBeInTheDocument()
     expect(api.borrarTercero).toHaveBeenCalledWith('t2')
     expect(refrescar).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('Doña María Pérez')).toBeInTheDocument()
+    expect(await screen.findByText('Doña María Pérez')).toBeInTheDocument()
     expect(screen.queryByText('Tienda La Esquina')).toBeNull()
     fireEvent.change(screen.getByLabelText('Buscar'), { target: { value: 'esquina' } })
     expect(screen.queryByText('Tienda La Esquina')).toBeNull()
