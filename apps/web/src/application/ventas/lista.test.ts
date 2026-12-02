@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Fila } from '../../infra/db/db'
 import { FILTROS_VACIOS, contarVistas, filaVenta, filtrarPedidos, type FiltrosVentas } from './lista'
 
-const pedido = (id: string, extra: Fila = {}): Fila => ({
+const pedido = (id: string, extra: Record<string, unknown> = {}): Fila => ({
   id, cliente_id: 'c1', estado: 'recibido', origen: 'whatsapp', total: 50000, fecha: '2026-12-02T15:00:00Z', items: [], pagos: [], ...extra,
 })
 const clientes: Fila[] = [

@@ -155,7 +155,7 @@ describe('MenuAcciones', () => {
 
 describe('rutas del marco', () => {
   it('con sesión, la barra inferior y el botón «+» acompañan cada pantalla; en el login no hay', async () => {
-    const { unmount } = enSesion('/ventas')
+    const { unmount } = enSesion('/inventario')
     expect(await screen.findByRole('navigation', { name: 'Navegación principal' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Acciones rápidas' })).toBeInTheDocument()
     unmount()
@@ -171,7 +171,6 @@ describe('rutas del marco', () => {
   })
 
   it.each([
-    ['/ventas', 'Ventas'],
     ['/inventario', 'Inventario'],
   ])('%s existe y avisa que llega pronto', async (ruta, titulo) => {
     enSesion(ruta)

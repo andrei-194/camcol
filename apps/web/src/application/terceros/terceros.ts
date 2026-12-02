@@ -11,20 +11,23 @@ export function normalizar(t: string): string {
 }
 const soloDigitos = (t: unknown) => String(t ?? '').replace(/\D/g, '')
 
-/** Búsqueda instantánea por nombre, teléfono o documento (sin tildes ni mayúsculas) y filtro por rol. */
-export function filtrarTerceros(todos: Tercero[], texto: string, rol: FiltroRol): Tercero[] {
+/** ¿El tercero coincide con lo escrito? Nombre, teléfono o documento, sin tildes ni mayúsculas; vacío coincide con todos. */
+export function coincideTercero(t: Tercero, texto: string): boolean {
   const q = normalizar(texto)
   const d = soloDigitos(texto)
+  if (!q) return true
+  if (normalizar(String(t['nombre'] ?? '')).includes(q)) return true
+  if (normalizar(String(t['numero_documento'] ?? '')).includes(q)) return true
+  if (normalizar(String(t['telefono'] ?? '')).includes(q)) return true
+  return d.length > 0 && (soloDigitos(t['telefono']).includes(d) || soloDigitos(t['numero_documento']).includes(d))
+}
+
+/** Búsqueda instantánea por nombre, teléfono o documento (sin tildes ni mayúsculas) y filtro por rol. */
+export function filtrarTerceros(todos: Tercero[], texto: string, rol: FiltroRol): Tercero[] {
   return todos
     .filter((t) => !t['deleted_at']) // los borrados no salen en listas ni búsquedas (RF-TER-06)
     .filter((t) => rol === 'todos' || (t.roles ?? []).includes(rol))
-    .filter((t) => {
-      if (!q) return true
-      if (normalizar(String(t['nombre'] ?? '')).includes(q)) return true
-      if (normalizar(String(t['numero_documento'] ?? '')).includes(q)) return true
-      if (normalizar(String(t['telefono'] ?? '')).includes(q)) return true
-      return d.length > 0 && (soloDigitos(t['telefono']).includes(d) || soloDigitos(t['numero_documento']).includes(d))
-    })
+    .filter((t) => coincideTercero(t, texto))
     .sort((a, b) => String(a['nombre'] ?? '').localeCompare(String(b['nombre'] ?? ''), 'es'))
 }
 
