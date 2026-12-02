@@ -528,3 +528,12 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **RF-VEN-10** (editar ítems de un pedido ya creado) figuraba en T-M4-02 pero T-M4-02 solo crea el pedido: pasa a 05a.
 - **Orden de ventas:** T-M4-04 (CAM-57, lista) → T-M4-05a (CAM-58) → T-M4-06 (CAM-59) → T-M4-05b (CAM-114) → T-M4-08 (CAM-98, reembolso) → T-M5-03 (CAM-63) → T-M4-07 (CAM-60, documentos y PDF) → T-M5-04 (CAM-64). El spike de iOS (CAM-84) se hace antes de T-M4-07.
 
+## D-024 · Lista de pedidos de venta (T-M4-04, CAM-57) — 2026-12-02
+
+- **Sin cambios** en SPEC, PLAN ni servidor. Lista **local** sobre Dexie (`pedidos_venta` con ítems y pagos embebidos): funciona sin conexión y el pedido que crea T-M4-02 aparece al instante (D-022).
+- **Alcance de los datos:** el pull solo trae abiertos (`recibido`, `confirmado`) y finalizados de los últimos 90 días (PLAN §5); la pantalla lo dice. Lo más viejo se consulta cuando haya vista bajo demanda; no es de esta tarea.
+- **Vistas** = atajos sobre el filtro de estado, con contador: **Todos**, **Por confirmar** (`recibido`) y **Esperando pago** (`confirmado`, con el saldo por cobrar). Filtros: estado, origen, búsqueda por cliente (nombre, teléfono o documento, sin tildes) y rango de fechas por día de Bogotá. Orden: la más reciente primero; sin fecha, al final.
+- **Fila:** cliente, total, estado, fecha y origen; el saldo (`total − cobrado neto`, RN-PAG-01) solo en pedidos `confirmado`. Un cliente borrado conserva su nombre (históricos, D-021).
+- **Detalle:** cada fila enlaza a `/ventas/:id`, que hasta T-M4-05a (CAM-58) muestra «llega pronto» con «Volver» a `/ventas`.
+- **Robustez:** una fila local incompleta (sin ítems, pagos, total o fecha) nunca tira abajo la lista.
+
