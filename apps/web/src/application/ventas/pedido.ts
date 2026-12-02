@@ -6,7 +6,7 @@ import type { Fila } from '../../infra/db/db'
 import { formatCOP } from '../../lib/formato'
 import { parseCantidad } from '../compras/compras'
 import { parseValor } from '../gastos/gastos'
-import { FORM_VACIO, armarDatos } from '../terceros/terceros'
+import { FORM_VACIO, armarDatos, filaLocal } from '../terceros/terceros'
 
 export type Origen = 'whatsapp' | 'web' | 'manual'
 export type Entrega = 'transportadora' | 'propia' | 'recoge'
@@ -169,7 +169,7 @@ export interface DatosPedido {
  * Payload de `pedido_venta.crear` (PLAN §4.3, 0010). No lleva subtotal, impuestos, total ni tasa: los fija el servidor.
  * `precio_lista` y `precio_unitario` son la vista previa; si difieren de los vigentes el servidor avisa `PRECIO_CAMBIO`.
  */
-export function armarDatosPedido(f: FormPedido, ctx: ContextoPedido, nuevoId: () => string, ahora: Date, resolucion?: Resolucion): DatosPedido {
+export function armarDatosPedido(f: FormPedido, ctx: ContextoPedido, nuevoId: () => string, ahora: Date): DatosPedido {
   const pedido: Record<string, unknown> = {
     id: nuevoId(),
     ...(f.clienteNuevo ? {} : { cliente_id: f.clienteId }),
@@ -195,9 +195,14 @@ export function armarDatosPedido(f: FormPedido, ctx: ContextoPedido, nuevoId: ()
   }))
   const n = f.clienteNuevo
   const cliente_nuevo = n
-    ? { ...armarDatos({ ...FORM_VACIO, rol: 'cliente', nombre: n.nombre, telefono: n.telefono, consentimiento: true }, nuevoId(), ahora), ...(resolucion ? { resolucion } : {}) }
+    ? armarDatos({ ...FORM_VACIO, rol: 'cliente', nombre: n.nombre, telefono: n.telefono, consentimiento: true }, nuevoId(), ahora)
     : null
   return { pedido, cliente_nuevo, items }
+}
+
+/** La decisión sobre un posible duplicado del cliente nuevo viaja dentro de `cliente_nuevo` (0010); el resto no cambia. */
+export function conResolucion(d: DatosPedido, resolucion: Resolucion): DatosPedido {
+  return { ...d, cliente_nuevo: { ...(d.cliente_nuevo ?? {}), resolucion } }
 }
 
 /** Resultado de `pedido_venta.crear` que usa la pantalla (0010). */
@@ -212,19 +217,46 @@ export interface ResultadoPedido {
   advertencias?: unknown[]
 }
 
-/** Fila local con la forma del pull (ítems y pagos embebidos), para ver el pedido al instante; el pull la reconcilia. */
-export function filaLocalPedido(d: DatosPedido, r: ResultadoPedido): Fila {
+/**
+ * Fila local con la forma del pull (ítems y pagos embebidos), para ver el pedido al instante; el pull la reconcilia.
+ * Lleva `fecha` (Dexie la indexa) y NO `updated_at` (si no, el pull no podría sobrescribirla). Los precios de los ítems
+ * son los vigentes que avisó el servidor (`PRECIO_CAMBIO`), no los de la vista previa.
+ */
+export function filaLocalPedido(d: DatosPedido, r: ResultadoPedido, ahora: Date): Fila {
+  const avisos = (Array.isArray(r.advertencias) ? r.advertencias : []).filter(
+    (a): a is Record<string, unknown> => !!a && typeof a === 'object' && (a as Record<string, unknown>)['codigo'] === 'PRECIO_CAMBIO',
+  )
+  const items = d.items.map((it, i) => {
+    const item: Record<string, unknown> = { ...it, id: r.item_ids?.[i] ?? it['id'], pedido_id: r.pedido_id }
+    for (const a of avisos) {
+      if (a['item'] !== i || typeof a['precio_actual'] !== 'number') continue
+      if (a['campo'] === 'precio_unitario') item['precio_unitario'] = a['precio_actual']
+      else if (a['campo'] === 'precio_lista') {
+        item['precio_lista'] = a['precio_actual']
+        item['precio_unitario'] = precioConDescuento(a['precio_actual'], Number(item['descuento_pct']) || 0)
+      }
+    }
+    return item
+  })
   return {
     ...d.pedido,
     id: r.pedido_id,
     cliente_id: r.cliente_id ?? (d.pedido['cliente_id'] as string | undefined),
     estado: r.estado ?? 'recibido',
+    fecha: ahora.toISOString(),
     subtotal: r.subtotal,
     impuestos: r.impuestos,
     total: r.total,
-    items: d.items.map((it, i) => ({ ...it, id: r.item_ids?.[i] ?? it['id'], pedido_id: r.pedido_id })),
+    items,
     pagos: [],
   }
+}
+
+/** El cliente que el servidor creó con el pedido, para tenerlo ya en el teléfono; null si se usó uno existente. */
+export function terceroNuevoLocal(d: DatosPedido, r: ResultadoPedido): Fila | null {
+  const n = d.cliente_nuevo
+  if (!n || r.cliente_id !== n['id']) return null
+  return filaLocal(n)
 }
 
 /** Advertencias del servidor (E5, RN-PRE-02) en lenguaje claro. Ignora lo que no conoce. */

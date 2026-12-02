@@ -4,10 +4,12 @@ import type { PrecioLista } from '../../domain/pricing/pricing'
 import {
   agregarArticulo,
   armarDatosPedido,
+  conResolucion,
   filaLocalPedido,
   formVacio,
   precioLinea,
   precioPactado,
+  terceroNuevoLocal,
   textoAdvertencias,
   totalesPedido,
   validarPedido,
@@ -45,6 +47,8 @@ const ENTREGAS: Array<{ valor: Entrega; texto: string }> = [
   { valor: 'recoge', texto: 'Recoge el cliente' },
 ]
 const AVISO_SIN_CONEXION = 'Requiere conexión. Los pedidos solo se crean con internet; no se guardó nada.'
+// Con señal mala el servidor pudo aplicar el pedido y no llegar la respuesta: no se afirma que no se guardó nada.
+const AVISO_INCIERTO = 'Requiere conexión. Puede que el pedido ya se haya creado: revisa en Ventas antes de reintentar.'
 const MAX_RESULTADOS = 6
 
 interface Candidato {
@@ -76,6 +80,9 @@ export function PedidoNuevo() {
   const [resultado, setResultado] = useState<Resultado | null>(null)
   const [intentos, setIntentos] = useState(0)
   const ocupado = useRef(false)
+  // Un reenvío del mismo pedido (misma firma) reutiliza op_id, ids y hora: si el servidor ya lo aplicó, no se duplica.
+  const intento = useRef<{ firma: string; opId: string; ids: string[]; ahora: Date } | null>(null)
+  const decisiones = useRef<Record<string, string>>({})
   const formulario = useRef<HTMLFormElement>(null)
 
   const datos = catalogo.fase === 'listo' ? catalogo.datos : null
@@ -120,15 +127,15 @@ export function PedidoNuevo() {
       ...f,
       clienteId: c.id,
       clienteNuevo: null,
-      direccionEntrega: texto(c, 'direccion'),
-      municipioEntrega: texto(c, 'municipio'),
+      direccionEntrega: f.direccionEntrega || texto(c, 'direccion'), // no pisa lo que ya se escribió
+      municipioEntrega: f.municipioEntrega || texto(c, 'municipio'),
     }))
     setBusqueda('')
   }
   const sinConexion = () => typeof navigator !== 'undefined' && navigator.onLine === false
 
   /** Envía el pedido (con la decisión sobre un posible duplicado de cliente nuevo, si ya la hay). */
-  async function enviar(armado: DatosPedido) {
+  async function enviar(armado: DatosPedido, opId: string, ahora: Date) {
     if (ocupado.current) return
     if (!escritor) {
       setAviso('La aplicación aún no está lista. Intenta de nuevo.')
@@ -142,22 +149,27 @@ export function PedidoNuevo() {
     setEnviando(true)
     setAviso(null)
     try {
-      const r: ResultadoCommit = await escritor.commit({ tipo: 'pedido_venta.crear', datos: armado, soloEnLinea: true })
+      const r: ResultadoCommit = await escritor.commit({ tipo: 'pedido_venta.crear', datos: armado, soloEnLinea: true, opId })
       if (r.estado === 'revision') {
+        intento.current = null // nada se guardó: lo que siga es otro intento
         setResultado({ tipo: 'revision', candidatos: candidatosDe(r.candidatos), datos: armado })
         return
       }
       if (r.estado !== 'aplicada') {
-        setAviso(AVISO_SIN_CONEXION)
+        setAviso(AVISO_INCIERTO)
         return
       }
       const res = r.resultado as ResultadoPedido
       // Se ve al instante en el teléfono; el pull solo reconcilia y no bloquea la pantalla.
-      if (res?.pedido_id) await db.pedidos_venta.put(filaLocalPedido(armado, res)).catch(() => undefined)
+      if (res?.pedido_id) {
+        await db.pedidos_venta.put(filaLocalPedido(armado, res, ahora)).catch(() => undefined)
+        const nuevo = terceroNuevoLocal(armado, res)
+        if (nuevo && !(await db.terceros.get(String(nuevo['id'])).catch(() => undefined))) await db.terceros.put(nuevo).catch(() => undefined)
+      }
       void refrescar().catch(() => undefined)
       setResultado({ tipo: 'creado', advertencias: textoAdvertencias(res?.advertencias, nombres) })
     } catch (err) {
-      if (err instanceof RequiereConexionError) setAviso(AVISO_SIN_CONEXION)
+      if (err instanceof RequiereConexionError) setAviso(AVISO_INCIERTO)
       else if (err instanceof ErrorDominio) setAviso(err.message)
       else setAviso('No se pudo crear el pedido. Intenta de nuevo.')
     } finally {
@@ -171,16 +183,28 @@ export function PedidoNuevo() {
     if (ocupado.current) return
     setAviso(null)
     const errs = validarPedido(form, ctx, hoyBogota())
+    if (form.clienteId && !cliente) errs.cliente = 'Ese cliente ya no está disponible; elige otro.'
     setErrores(errs)
     if (Object.keys(errs).length > 0) {
       setIntentos((n) => n + 1)
       return
     }
-    await enviar(armarDatosPedido(form, ctx, uuidV7, new Date()))
+    const firma = JSON.stringify(form)
+    if (intento.current?.firma !== firma) intento.current = { firma, opId: uuidV7(), ids: [], ahora: new Date() }
+    const cur = intento.current
+    let k = 0
+    const idEstable = () => {
+      const id = (cur.ids[k] ??= uuidV7())
+      k++
+      return id
+    }
+    await enviar(armarDatosPedido(form, ctx, idEstable, cur.ahora), cur.opId, cur.ahora)
   }
 
   async function decidir(d: DatosPedido, resolucion: Resolucion) {
-    await enviar({ ...d, cliente_nuevo: { ...(d.cliente_nuevo ?? {}), resolucion } })
+    const clave = JSON.stringify(resolucion)
+    const opId = (decisiones.current[clave] ??= uuidV7())
+    await enviar(conResolucion(d, resolucion), opId, new Date())
   }
 
   function otro() {
@@ -189,6 +213,8 @@ export function PedidoNuevo() {
     setBusqueda('')
     setAviso(null)
     setResultado(null)
+    intento.current = null
+    decisiones.current = {}
   }
 
   if (resultado?.tipo === 'creado') {
@@ -346,7 +372,7 @@ export function PedidoNuevo() {
             })}
           </ul>
           {errores.items && (
-            <p role="alert" data-error className="text-pequeno font-medium text-peligro">
+            <p role="alert" data-error tabIndex={-1} className="text-pequeno font-medium text-peligro">
               {errores.items}
             </p>
           )}
@@ -397,7 +423,10 @@ export function PedidoNuevo() {
                     Precio pactado <Dinero valor={pactado} />
                   </p>
                 )}
-                <Boton variante="secundario" aria-label={`Quitar artículo ${i + 1}`} onClick={() => setForm((f) => ({ ...f, lineas: f.lineas.filter((_, j) => j !== i) }))}>
+                <Boton variante="secundario" aria-label={`Quitar artículo ${i + 1}`} onClick={() => {
+                    setForm((f) => ({ ...f, lineas: f.lineas.filter((_, j) => j !== i) }))
+                    setErrores((er) => ({ ...er, lineas: undefined })) // los índices cambian: los errores ya no corresponden
+                  }}>
                   Quitar
                 </Boton>
               </div>
