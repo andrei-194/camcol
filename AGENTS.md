@@ -88,7 +88,7 @@ Plugin `egm@egm` (repo `google/elephant-goldfish-model`; instalar con `claude pl
 3. **El servidor decide.** Totales, stock, costos y consecutivos los calcula Postgres. El cliente solo muestra vistas previas, con pruebas de paridad.
 4. **Una sola ruta de escritura:** `aplicar_ops` con `op_id` idempotente, online u offline.
 5. **Online-first con respaldo offline.** Nunca se envía un pendiente sin acción explícita del usuario. Prohibido auto-sync o Background Sync de escrituras.
-6. **Offline solo para tres cosas** (D-009): compras (con recepción, pago y proveedor nuevo), proveedores y gastos. Pedidos, cobros, estados, clientes, facturar, anular y editar maestros requieren conexión.
+6. **Offline solo para tres cosas** (D-009): compras (con recepción, pago y proveedor nuevo; y recibirlas o pagarlas después), proveedores y gastos. Pedidos, cobros, estados, clientes, facturar, anular y editar maestros requieren conexión.
 7. **Distinguir fallo de red de rechazo del servidor.** Solo el primero se encola.
 8. **Documentos inmutables** con consecutivo sin huecos asignado por el servidor; el PDF es una vista regenerable.
 9. **Seguridad:** RLS en todo, vistas `security_invoker`, `service_role` jamás en el cliente ni en el repo.
