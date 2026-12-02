@@ -5,7 +5,9 @@ import type { CatalogoPrecios } from '../../domain/pricing/pricing'
 import {
   agregarArticulo,
   armarDatosPedido,
+  conResolucion,
   filaLocalPedido,
+  terceroNuevoLocal,
   formVacio,
   precioLinea,
   textoAdvertencias,
@@ -115,6 +117,12 @@ describe('[RF-VEN-01][RF-VEN-03] validación antes de enviar', () => {
     const ok = { ...f, clienteNuevo: { nombre: 'Tienda Sol', telefono: '300 123 4567', consentimiento: true } }
     expect(validarPedido(ok, ctx, HOY)).toEqual({})
   })
+  it('un descuento global igual al subtotal es válido (el servidor solo rechaza si lo supera)', () => {
+    expect(validarPedido({ ...base(), descuentoValor: '20.000' }, ctx, HOY)).toEqual({})
+  })
+  it('una fecha estimada con formato inválido se rechaza', () => {
+    expect(validarPedido({ ...base(), fechaEstimada: '05/12/2026' }, ctx, HOY).fechaEstimada).toBeTruthy()
+  })
   it('la fecha estimada no puede ser anterior a hoy', () => {
     expect(validarPedido({ ...base(), fechaEstimada: '2026-12-01' }, ctx, HOY).fechaEstimada).toBeTruthy()
     expect(validarPedido({ ...base(), fechaEstimada: '2026-12-05' }, ctx, HOY)).toEqual({})
@@ -160,6 +168,19 @@ describe('[RF-VEN-01][RN-PRE-02] payload de `pedido_venta.crear` (contrato 0010)
     }
   })
 
+  it('escalón por cantidad y descuento del ítem a la vez', () => {
+    n = 0
+    const f: FormPedido = { ...base(), lineas: [{ articuloId: 'a1', cantidad: '2', descuentoPct: '10' }] }
+    const d = armarDatosPedido(f, ctx, nuevoId, AHORA)
+    expect(d.items[0]).toMatchObject({ cantidad: 2, precio_lista: 19000, descuento_pct: 10, precio_unitario: 17100 })
+  })
+
+  it('cantidad con miles o con coma', () => {
+    n = 0
+    const f: FormPedido = { ...base(), lineas: [{ articuloId: 'a1', cantidad: '1.500', descuentoPct: '' }, { articuloId: 'a2', cantidad: '2,5', descuentoPct: '' }] }
+    expect(armarDatosPedido(f, ctx, nuevoId, AHORA).items.map((i) => i['cantidad'])).toEqual([1500, 2.5])
+  })
+
   it('vacíos opcionales no viajan y los envíos parten en 0', () => {
     n = 0
     const d = armarDatosPedido(base(), ctx, nuevoId, AHORA)
@@ -183,19 +204,68 @@ describe('[RF-VEN-01][RN-PRE-02] payload de `pedido_venta.crear` (contrato 0010)
   it('una decisión de duplicado viaja dentro de `cliente_nuevo`', () => {
     n = 0
     const f: FormPedido = { ...base(), clienteId: '', clienteNuevo: { nombre: 'Tienda Sol', telefono: '3001234567', consentimiento: true } }
-    const d = armarDatosPedido(f, ctx, nuevoId, AHORA, { tipo: 'crear_igual' })
-    expect(d.cliente_nuevo).toMatchObject({ resolucion: { tipo: 'crear_igual' } })
+    const d = conResolucion(armarDatosPedido(f, ctx, nuevoId, AHORA), { tipo: 'crear_igual' })
+    expect(d.cliente_nuevo).toMatchObject({ nombre: 'Tienda Sol', resolucion: { tipo: 'crear_igual' } })
+    expect(d.items).toHaveLength(1) // lo demás del pedido no cambia
   })
 })
 
 describe('[hallazgo de D-021] fila local para verlo al instante', () => {
-  it('con la forma del pull: cabecera, ítems embebidos y sin pagos', () => {
+  const datos = () => {
     let n = 0
-    const d = armarDatosPedido(base(), ctx, () => `id-${++n}`, AHORA)
-    const fila = filaLocalPedido(d, { pedido_id: 'id-1', cliente_id: 'c1', estado: 'recibido', subtotal: 20000, impuestos: 0, total: 20000, item_ids: ['id-2'] })
-    expect(fila).toMatchObject({ id: 'id-1', cliente_id: 'c1', estado: 'recibido', subtotal: 20000, impuestos: 0, total: 20000, origen: 'whatsapp' })
-    expect(fila['items']).toEqual([expect.objectContaining({ id: 'id-2', articulo_id: 'a1', cantidad: 1, precio_unitario: 20000 })])
+    return armarDatosPedido(
+      { ...base(), lineas: [{ articuloId: 'a1', cantidad: '1', descuentoPct: '10' }] },
+      ctx,
+      () => `id-${++n}`,
+      AHORA,
+    )
+  }
+  const res = { pedido_id: 'id-1', cliente_id: 'c1', estado: 'recibido', subtotal: 18000, impuestos: 0, total: 18000, item_ids: ['id-2'] }
+
+  it('con la forma del pull: cabecera, ítems embebidos, sin pagos y con `fecha` (Dexie la indexa)', () => {
+    const fila = filaLocalPedido(datos(), res, AHORA)
+    expect(fila).toMatchObject({ id: 'id-1', cliente_id: 'c1', estado: 'recibido', subtotal: 18000, total: 18000, origen: 'whatsapp', fecha: AHORA.toISOString() })
+    expect(fila['items']).toEqual([expect.objectContaining({ id: 'id-2', pedido_id: 'id-1', articulo_id: 'a1', cantidad: 1, precio_unitario: 18000 })])
     expect(fila['pagos']).toEqual([])
+    expect(fila).not.toHaveProperty('updated_at') // si no, el pull no podría sobrescribirla
+  })
+
+  it('sin `item_ids` usa los ids enviados', () => {
+    const fila = filaLocalPedido(datos(), { pedido_id: 'id-1' }, AHORA)
+    expect((fila['items'] as Array<{ id: string }>)[0]!.id).toBe('id-2')
+  })
+
+  it('PRECIO_CAMBIO: los ítems quedan con el precio vigente del servidor y el descuento recalculado', () => {
+    const r = { ...res, advertencias: [{ codigo: 'PRECIO_CAMBIO', item: 0, articulo_id: 'a1', campo: 'precio_lista', precio_enviado: 20000, precio_actual: 21000 }] }
+    const it = (filaLocalPedido(datos(), r, AHORA)['items'] as Array<Record<string, number>>)[0]!
+    expect(it['precio_lista']).toBe(21000)
+    expect(it['precio_unitario']).toBe(18900) // 21.000 con 10 %
+  })
+
+  it('PRECIO_CAMBIO del precio pactado: se usa tal cual', () => {
+    const r = { ...res, advertencias: [{ codigo: 'PRECIO_CAMBIO', item: 0, articulo_id: 'a1', campo: 'precio_unitario', precio_enviado: 18000, precio_actual: 17500 }] }
+    expect((filaLocalPedido(datos(), r, AHORA)['items'] as Array<Record<string, number>>)[0]!['precio_unitario']).toBe(17500)
+  })
+
+  it('advertencias mal formadas no rompen la fila', () => {
+    const r = { ...res, advertencias: [null, 'x', { codigo: 'PRECIO_CAMBIO', item: 7, precio_actual: 'caro' }] }
+    expect(() => filaLocalPedido(datos(), r, AHORA)).not.toThrow()
+  })
+})
+
+describe('[hallazgo CAM-56] el cliente nuevo también queda en el teléfono', () => {
+  const nuevo = (): FormPedido => ({ ...base(), clienteId: '', clienteNuevo: { nombre: 'Tienda Sol', telefono: '3001234567', consentimiento: true } })
+  it('fila de tercero cuando el servidor lo creó con el id enviado', () => {
+    let n = 0
+    const d = armarDatosPedido(nuevo(), ctx, () => `id-${++n}`, AHORA)
+    const id = d.cliente_nuevo!['id'] as string
+    expect(terceroNuevoLocal(d, { pedido_id: 'id-1', cliente_id: id })).toMatchObject({ id, nombre: 'Tienda Sol', roles: ['cliente'] })
+  })
+  it('null si se usó un cliente existente o no hay cliente nuevo', () => {
+    let n = 0
+    const d = armarDatosPedido(nuevo(), ctx, () => `id-${++n}`, AHORA)
+    expect(terceroNuevoLocal(d, { pedido_id: 'id-1', cliente_id: 'otro' })).toBeNull()
+    expect(terceroNuevoLocal(armarDatosPedido(base(), ctx, () => 'x', AHORA), { pedido_id: 'p', cliente_id: 'c1' })).toBeNull()
   })
 })
 

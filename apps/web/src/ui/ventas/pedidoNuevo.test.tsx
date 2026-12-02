@@ -49,6 +49,7 @@ beforeEach(async () => {
     { id: 'p3', lista_id: 'pub', articulo_id: 'a3', precio: 6000, cantidad_minima: 1 },
     { id: 'p4', lista_id: 'may', articulo_id: 'a1', precio: 18000, cantidad_minima: 1 },
     { id: 'p5', lista_id: 'pub', articulo_id: 'a5', precio: 1000, cantidad_minima: 1 },
+    { id: 'p6', lista_id: 'pub', articulo_id: 'a1', precio: 19000, cantidad_minima: 2 },
   ])
   await db.terceros.bulkPut([
     { id: 'c1', nombre: 'Cafetería La Plaza', telefono: '3101112233', municipio: 'Zarzal', direccion: 'Calle 8 # 5-2', roles: ['cliente'], es_cliente: true, lista_precio_id: 'may' },
@@ -95,8 +96,8 @@ const crear = () => fireEvent.click(screen.getByRole('button', { name: 'Crear pe
 const enviado = () => srv.llamadas[0]![0]!.datos as { pedido: Record<string, unknown>; cliente_nuevo: Record<string, unknown> | null; items: Array<Record<string, unknown>> }
 const respuestaOk = (extra: Record<string, unknown> = {}) => {
   srv.manejadores['pedido_venta.crear'] = (op) => {
-    const d = op.datos as { pedido: { id: string; cliente_id?: string }; items: Array<{ id: string }> }
-    return { status: 'ok', resultado: { pedido_id: d.pedido.id, cliente_id: d.pedido.cliente_id ?? 'cliente-nuevo', estado: 'recibido', subtotal: 20000, impuestos: 0, total: 20000, item_ids: d.items.map((i) => i.id), advertencias: [], ...extra } }
+    const d = op.datos as { pedido: { id: string; cliente_id?: string }; cliente_nuevo?: { id?: string }; items: Array<{ id: string }> }
+    return { status: 'ok', resultado: { pedido_id: d.pedido.id, cliente_id: d.pedido.cliente_id ?? d.cliente_nuevo?.id, estado: 'recibido', subtotal: 20000, impuestos: 0, total: 20000, item_ids: d.items.map((i) => i.id), advertencias: [], ...extra } }
   }
 }
 
@@ -373,8 +374,160 @@ describe('[RF-VEN-03][RF-VEN-08][D-009] validación, rechazos y sin conexión', 
     await elegirCliente('sol', /Tienda Sol/)
     await agregar('Panela en bloque')
     crear()
-    expect(await screen.findByText(/requiere conexión|sesión/i)).toBeInTheDocument()
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
     expect(await db.outbox.count()).toBe(0)
+    expect(await db.pedidos_venta.count()).toBe(0)
+  })
+})
+
+describe('[hallazgo CAM-56] reintentos, fila local y cliente', () => {
+  it('[P1] si el servidor aplica y la respuesta se pierde, avisa que puede estar creado y el reintento NO duplica', async () => {
+    respuestaOk()
+    montar()
+    await elegirCliente('sol', /Tienda Sol/)
+    await agregar('Panela en bloque')
+    srv.perderRespuesta = true
+    crear()
+    expect(await screen.findByText(/puede que el pedido ya se haya creado/i)).toBeInTheDocument()
+    expect(screen.queryByText(/no se guardó nada/i)).toBeNull()
+    crear()
+    expect(await screen.findByText(/pedido creado/i)).toBeInTheDocument()
+    expect(srv.llamadas).toHaveLength(2)
+    expect(srv.llamadas[1]![0]!.op_id).toBe(srv.llamadas[0]![0]!.op_id) // el mismo intento: el servidor lo reconoce
+    expect((srv.llamadas[1]![0]!.datos as { pedido: { id: string } }).pedido.id).toBe((srv.llamadas[0]![0]!.datos as { pedido: { id: string } }).pedido.id)
+    expect(srv.aplicadas.size).toBe(1)
+    expect(await db.pedidos_venta.count()).toBe(1)
+  })
+
+  it('[P1] si el usuario cambia el pedido entre intentos, es un intento nuevo (otro op_id)', async () => {
+    respuestaOk()
+    montar()
+    await elegirCliente('sol', /Tienda Sol/)
+    await agregar('Panela en bloque')
+    srv.perderRespuesta = true
+    crear()
+    await screen.findByText(/puede que el pedido ya se haya creado/i)
+    escribir('Notas', 'cambió algo')
+    crear()
+    await screen.findByText(/pedido creado/i)
+    expect(srv.llamadas[1]![0]!.op_id).not.toBe(srv.llamadas[0]![0]!.op_id)
+  })
+
+  it('[P2] la fila local lleva `fecha` y los precios vigentes si hubo PRECIO_CAMBIO', async () => {
+    respuestaOk({ advertencias: [{ codigo: 'PRECIO_CAMBIO', item: 0, articulo_id: 'a3', campo: 'precio_lista', precio_enviado: 6000, precio_actual: 6500 }] })
+    montar()
+    await elegirCliente('sol', /Tienda Sol/)
+    await agregar('Panela en bloque')
+    crear()
+    await screen.findByText(/pedido creado/i)
+    const id = (enviado().pedido as { id: string }).id
+    const fila = await db.pedidos_venta.get(id)
+    expect(typeof fila?.['fecha']).toBe('string')
+    expect((fila?.['items'] as Array<Record<string, number>>)[0]!['precio_lista']).toBe(6500)
+  })
+
+  it('[P2] un cliente nuevo queda también en el teléfono, con su rol', async () => {
+    respuestaOk()
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Cliente nuevo' }))
+    escribir('Nombre del cliente', 'Tienda Esperanza')
+    escribir('Teléfono del cliente', '300 123 4567')
+    fireEvent.click(screen.getByRole('checkbox', { name: /autoriza.*datos/i }))
+    await agregar('Panela en bloque')
+    crear()
+    await screen.findByText(/pedido creado/i)
+    const id = (enviado().cliente_nuevo as { id: string }).id
+    expect(await db.terceros.get(id)).toMatchObject({ nombre: 'Tienda Esperanza', roles: ['cliente'] })
+  })
+
+  it('[P2] elegir cliente no borra la dirección que ya se escribió; solo precarga lo vacío', async () => {
+    montar()
+    await screen.findByLabelText('Dirección de entrega')
+    escribir('Dirección de entrega', 'Cra 9 # 1-1 (dictada)')
+    await elegirCliente('plaza', /Cafetería La Plaza/)
+    expect(screen.getByLabelText('Dirección de entrega')).toHaveValue('Cra 9 # 1-1 (dictada)')
+    expect(screen.getByLabelText('Municipio de entrega')).toHaveValue('Zarzal') // estaba vacío: se precarga
+  })
+
+  it('[P3] «Quitar» limpia los errores por línea (no quedan en otra línea) y el error de ítems recibe el foco', async () => {
+    montar()
+    await elegirCliente('sol', /Tienda Sol/)
+    crear()
+    expect(await screen.findByText(/agrega al menos un artículo/i)).toHaveFocus()
+    await agregar('Panela en bloque')
+    await agregar('Café Villa Luz 250 g')
+    escribir('Cantidad 1', 'abc')
+    crear()
+    expect(await screen.findByText(/cantidad debe ser mayor que cero/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar artículo 1' }))
+    expect(screen.queryByText(/cantidad debe ser mayor que cero/i)).toBeNull()
+  })
+
+  it('[P3] si el cliente elegido desaparece (pull en segundo plano), no se envía con su id viejo', async () => {
+    montar()
+    await elegirCliente('sol', /Tienda Sol/)
+    await agregar('Panela en bloque')
+    await db.terceros.update('c2', { deleted_at: '2026-12-02T10:00:00Z' })
+    await screen.findByLabelText('Buscar cliente')
+    crear()
+    expect(await screen.findByText(/ese cliente ya no está disponible/i)).toBeInTheDocument()
+    expect(srv.llamadas).toHaveLength(0)
+  })
+
+  it('[P3] el escalón por cantidad se ve al subir la cantidad desde la pantalla', async () => {
+    montar()
+    await elegirCliente('sol', /Tienda Sol/)
+    await agregar('Café Villa Luz 250 g')
+    expect(within(screen.getByRole('group', { name: 'Artículo 1' })).getByText(/20\.000/)).toBeInTheDocument()
+    await agregar('Café Villa Luz 250 g') // cantidad 2: «Llévate 2»
+    expect(within(screen.getByRole('group', { name: 'Artículo 1' })).getByText(/19\.000/)).toBeInTheDocument()
+  })
+
+  it('[P3] cantidad con miles o con coma desde la pantalla', async () => {
+    respuestaOk()
+    montar()
+    await elegirCliente('sol', /Tienda Sol/)
+    await agregar('Panela en bloque')
+    escribir('Cantidad 1', '1.500')
+    crear()
+    await screen.findByText(/pedido creado/i)
+    expect(enviado().items[0]!['cantidad']).toBe(1500)
+  })
+
+  it('[P3] resultado sin `pedido_id`: igual dice «Pedido creado» y no rompe', async () => {
+    srv.manejadores['pedido_venta.crear'] = () => ({ status: 'ok', resultado: {} })
+    montar()
+    await elegirCliente('sol', /Tienda Sol/)
+    await agregar('Panela en bloque')
+    crear()
+    expect(await screen.findByText(/pedido creado/i)).toBeInTheDocument()
+    expect(await db.pedidos_venta.count()).toBe(0)
+  })
+
+  it('[P3] duplicado: si al decidir se cae la red o el servidor rechaza, lo dice y se puede volver al pedido sin perder nada', async () => {
+    srv.manejadores['pedido_venta.crear'] = (op) => {
+      const d = op.datos as { cliente_nuevo?: { resolucion?: unknown } }
+      return d.cliente_nuevo?.resolucion
+        ? { status: 'error', error: { codigo: 'E_DUPLICADO', mensaje: 'Ese documento ya existe' } }
+        : { status: 'revision', resultado: { candidatos: [{ id: 'c2', nombre: 'Tienda Sol' }] } }
+    }
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Cliente nuevo' }))
+    escribir('Nombre del cliente', 'Tienda Esperanza')
+    escribir('Teléfono del cliente', '300 123 4567')
+    fireEvent.click(screen.getByRole('checkbox', { name: /autoriza.*datos/i }))
+    await agregar('Panela en bloque')
+    crear()
+    const crearIgual = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.caido = true
+    fireEvent.click(crearIgual)
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    srv.caido = false
+    fireEvent.click(screen.getByRole('button', { name: 'Crear de todos modos' }))
+    expect(await screen.findByText(/ese documento ya existe/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Volver al pedido' }))
+    expect(await screen.findByLabelText('Nombre del cliente')).toHaveValue('Tienda Esperanza')
+    expect(screen.getByLabelText('Cantidad 1')).toHaveValue('1')
   })
 })
 
