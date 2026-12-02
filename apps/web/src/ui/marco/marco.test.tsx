@@ -173,7 +173,6 @@ describe('rutas del marco', () => {
   it.each([
     ['/ventas', 'Ventas'],
     ['/inventario', 'Inventario'],
-    ['/ventas/nuevo', 'Nuevo pedido'],
   ])('%s existe y avisa que llega pronto', async (ruta, titulo) => {
     enSesion(ruta)
     expect(await screen.findByRole('heading', { level: 1, name: titulo })).toBeInTheDocument()
@@ -321,12 +320,6 @@ describe('revisión de T-D3: menú, foco, rutas y capas', () => {
     expect((await screen.findByText('Sin conexión', {}, { timeout: 5000 })).className).toContain('text-advertencia-claro')
     Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
     act(() => void window.dispatchEvent(new Event('online')))
-  })
-
-  it('las pantallas «llega pronto» con Volver enlazan a su origen', async () => {
-    enSesion('/ventas/nuevo')
-    await screen.findByRole('heading', { level: 1, name: 'Nuevo pedido' })
-    expect(screen.getByRole('link', { name: 'Volver' })).toHaveAttribute('href', '/ventas')
   })
 
   it('Inicio muestra el tablero: mientras no haya ventas, su estado vacío (T-D4)', async () => {

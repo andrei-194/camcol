@@ -81,7 +81,7 @@
 
 ## M4 — Pedidos de venta
 - [x] **T-M4-01** ([CAM-55](https://linear.app/caminocol/issue/CAM-55)) `domain/totals` y `domain/pedidoEstados` + **prueba de paridad** con triggers/totales de SQL (fast-check + PGlite). Cierra: RF-VEN-03, RN-COS-03.
-- [ ] **T-M4-02** ([CAM-56](https://linear.app/caminocol/issue/CAM-56)) Formulario "Nuevo pedido": cliente (buscar/crear), ítems con precio automático y descuento, envío, entrega, notas; solo con conexión (D-009). Cierra: RF-VEN-01/02/08/10, RNF-UX-05, [E10].
+- [x] **T-M4-02** ([CAM-56](https://linear.app/caminocol/issue/CAM-56)) Formulario "Nuevo pedido": cliente (buscar/crear), ítems con precio automático y descuento, envío, entrega, notas; solo con conexión (D-009). Cierra: RF-VEN-01/02/08/10, RNF-UX-05, [E10]. **Hecha (CAM-56):** pantalla `PedidoNuevo` en `/ventas/nuevo` (D-022): cliente por búsqueda local o nuevo (consentimiento y duplicados), catálogo de un toque, precio de lista y totales en vista previa, solo con conexión; el pedido se ve al instante y avisa `STOCK` y `PRECIO_CAMBIO`.
 - [x] ~~**T-M4-03**~~ *Eliminada (D-006): no hay parser de WhatsApp.*
 - [ ] **T-M4-04** ([CAM-57](https://linear.app/caminocol/issue/CAM-57)) Lista de PV (filtros) + vistas "Por confirmar" y "Esperando pago". Cierra: RF-VEN-06.
 - [ ] **T-M4-05** ([CAM-58](https://linear.app/caminocol/issue/CAM-58)) Detalle de PV con acciones por estado, motivos obligatorios, acción "Registrar cobro y finalizar", datos de envío (transportadora, guía, `envio_costo`), historial, diálogos de confirmación en acciones irreversibles. Cierra: RF-VEN-05/07, RNF-UX-03, RN-VEN-01/02/03/04/05, [E4], [E5], [E11].

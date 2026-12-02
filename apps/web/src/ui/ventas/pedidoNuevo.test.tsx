@@ -36,7 +36,7 @@ beforeEach(async () => {
     art('a1', 'Café Villa Luz 250 g'),
     art('a2', 'Café Villa Luz 500 g'),
     art('a3', 'Panela en bloque'),
-    art('a4', 'Artículo sin precio'),
+    art('a4', 'Mermelada de mora'),
     art('a5', 'Artículo retirado', { activo: false }),
   ])
   await db.listas_precio.bulkPut([
@@ -106,7 +106,7 @@ describe('[RF-VEN-01][RNF-UX-05] catálogo y cliente', () => {
     expect(await screen.findByRole('button', { name: 'Agregar Café Villa Luz 250 g' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Agregar Panela en bloque' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: /Artículo retirado/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Agregar Artículo sin precio' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Agregar Mermelada de mora' })).toBeDisabled()
     expect(screen.getByText(/sin precio/i)).toBeInTheDocument()
   })
 
@@ -395,6 +395,7 @@ describe('rutas de ventas', () => {
     )
     expect(await screen.findByRole('heading', { level: 1, name: 'Nuevo pedido' })).toBeInTheDocument()
     expect(screen.queryByText(/llega pronto/i)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Volver' })).toHaveAttribute('href', '/ventas')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Crear pedido' })).toBeInTheDocument())
   })
 })

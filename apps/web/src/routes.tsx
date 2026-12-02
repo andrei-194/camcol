@@ -14,6 +14,7 @@ import { Catalogo } from './ui/catalogo/Catalogo'
 import { FormularioArticulo } from './ui/catalogo/FormularioArticulo'
 import { ListasPrecio } from './ui/catalogo/ListasPrecio'
 import { Pendientes } from './ui/pendientes/Pendientes'
+import { PedidoNuevo } from './ui/ventas/PedidoNuevo'
 import { TerceroDetalle } from './ui/terceros/TerceroDetalle'
 import { TerceroEditar } from './ui/terceros/TerceroEditar'
 import { TerceroNuevo } from './ui/terceros/TerceroNuevo'
@@ -30,7 +31,7 @@ export function AppRoutes() {
         <Route path="/ajustes" element={<Ajustes />} />
         <Route path="/mas" element={<Mas />} />
         <Route path="/ventas" element={<Proximamente titulo="Ventas" detalle="Aquí verás tus pedidos por confirmar y por cobrar." />} />
-        <Route path="/ventas/nuevo" element={<Proximamente titulo="Nuevo pedido" volverA="/ventas" detalle="Aquí registrarás un pedido de WhatsApp o de la web." />} />
+        <Route path="/ventas/nuevo" element={<PedidoNuevo />} />
         <Route path="/compras" element={<Compras />} />
         <Route path="/compras/nueva" element={<CompraNueva />} />
         <Route path="/compras/:id" element={<CompraDetalle />} />
