@@ -35,10 +35,10 @@ interface Candidato {
 type DatosNuevo = ReturnType<typeof armarDatos>
 
 type Resultado =
-  | { tipo: 'aplicado'; usado?: string }
+  | { tipo: 'aplicado'; usado?: string; nota?: string }
   | { tipo: 'encolado'; aviso?: string; fotoFallo?: boolean }
   /** La decisión quedó guardada, pero no se pudo subir: sigue pendiente. */
-  | { tipo: 'sigue' }
+  | { tipo: 'sigue'; sesion?: boolean }
   | {
       tipo: 'revision'
       /** Op en la cola (proveedor) que espera la decisión; sin ella (cliente, solo con conexión) no se guardó nada. */
@@ -101,9 +101,9 @@ export function TerceroNuevo() {
         filasLocales: [{ tabla: 'terceros', fila: filaLocal(datos) }],
         soloEnLinea: esCliente(form.rol), // D-009
       })
-      const guardado = r.estado !== 'revision' || r.encolada
+      // En revisión la foto espera a la decisión: «Usar a …» borra este id provisional y la foto quedaría huérfana.
       let fotoFallo = false
-      if (archivo && adjuntos && guardado) {
+      if (archivo && adjuntos && r.estado !== 'revision') {
         try {
           await adjuntos.guardar({ opId: r.op_id, entidad: 'tercero', entidadId: id, archivo })
           if (r.estado === 'aplicada') await adjuntos.subirListas().catch(() => undefined)
@@ -123,6 +123,18 @@ export function TerceroNuevo() {
     }
   }
 
+  /** Guarda la foto elegida con el tercero ya creado y la sube; devuelve false si no se pudo guardar. */
+  async function guardarFoto(opId: string, terceroId: string): Promise<boolean> {
+    if (!archivo || !adjuntos) return true
+    try {
+      await adjuntos.guardar({ opId, entidad: 'tercero', entidadId: terceroId, archivo })
+      await adjuntos.subirListas().catch(() => undefined)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /**
    * Decide un posible duplicado sin salir de la pantalla (RF-TER-04). Con la op en la cola (proveedor): escribe la
    * resolución en ella y la sube. Sin op (cliente, solo con conexión): vuelve a enviar el alta con la resolución.
@@ -134,10 +146,13 @@ export function TerceroNuevo() {
       if (r.opId) {
         await servicio.resolver(r.opId, resolucion)
         const s = (await servicio.subir([r.opId])).resultados[0]
-        if (s?.status === 'ok' || s?.status === 'ya_aplicada') setResultado({ tipo: 'aplicado', usado })
-        else if (s?.status === 'error') setAviso(s.error?.mensaje ?? 'El servidor rechazó la operación.')
+        if (s?.status === 'ok' || s?.status === 'ya_aplicada') {
+          if (!archivo) setResultado({ tipo: 'aplicado', usado })
+          else if (resolucion.tipo === 'usar_existente') setResultado({ tipo: 'aplicado', usado, nota: 'La foto no se guardó: no se creó un tercero nuevo.' })
+          else setResultado({ tipo: 'aplicado', usado, nota: (await guardarFoto(r.opId, r.id)) ? undefined : 'La foto no se pudo guardar.' })
+        } else if (s?.status === 'error') setAviso(s.error?.mensaje ?? 'El servidor rechazó la operación.')
         else if (s?.status === 'revision') setAviso('Todavía hay un parecido. Elige otra opción.')
-        else setResultado({ tipo: 'sigue' })
+        else setResultado({ tipo: 'sigue', sesion: s?.status === 'no_aplicado' })
         return
       }
       if (!escritor) {
@@ -154,18 +169,11 @@ export function TerceroNuevo() {
         setAviso(c.estado === 'revision' ? 'Todavía hay un parecido. Elige otra opción.' : 'No se pudo guardar. Intenta de nuevo.')
         return
       }
-      let fotoFallo = false
-      if (archivo && adjuntos) {
-        try {
-          await adjuntos.guardar({ opId: c.op_id, entidad: 'tercero', entidadId: r.id, archivo })
-          await adjuntos.subirListas().catch(() => undefined)
-        } catch {
-          fotoFallo = true
-        }
-      }
-      setResultado(fotoFallo ? { tipo: 'encolado', aviso: 'La foto no se pudo guardar.' } : { tipo: 'aplicado', usado })
+      const fotoOk = !archivo || (await guardarFoto(c.op_id, r.id))
+      setResultado(fotoOk ? { tipo: 'aplicado', usado } : { tipo: 'encolado', aviso: 'La foto no se pudo guardar.' })
     } catch (err) {
-      if (err instanceof RequiereConexionError) setAviso('Requiere conexión. Los clientes solo se crean con internet; no se guardó nada.')
+      // El servidor pudo aplicar el alta y perderse la respuesta: no se afirma que no se guardó nada.
+      if (err instanceof RequiereConexionError) setAviso('Requiere conexión. No se pudo confirmar si el tercero se creó: revisa la lista de terceros antes de reintentar.')
       else if (err instanceof ErrorDominio) setAviso(err.message)
       else setAviso('No se pudo guardar. Intenta de nuevo.')
     } finally {
@@ -179,9 +187,12 @@ export function TerceroNuevo() {
         {resultado.tipo === 'aplicado' && (
           <Aviso>{resultado.usado ? `Listo: se usó a ${resultado.usado}. No se creó otro tercero.` : 'Tercero guardado.'}</Aviso>
         )}
+        {resultado.tipo === 'aplicado' && resultado.nota && <Aviso tono="advertencia">{resultado.nota}</Aviso>}
         {resultado.tipo === 'sigue' && (
           <Aviso tono="advertencia">
-            Tu decisión quedó guardada en este teléfono, pero sin conexión: sigue pendiente. Se sube cuando pulses «Subir seleccionados» en{' '}
+            {resultado.sesion
+              ? 'Tu decisión quedó guardada en este teléfono, pero el servidor no la aceptó (sesión vencida o falla temporal): vuelve a entrar si hace falta. Sigue pendiente. Se sube cuando pulses «Subir seleccionados» en'
+              : 'Tu decisión quedó guardada en este teléfono, pero sin conexión: sigue pendiente. Se sube cuando pulses «Subir seleccionados» en'}{' '}
             <Link to="/pendientes" className={CLASES_ENLACE}>
               Pendientes
             </Link>
@@ -202,6 +213,7 @@ export function TerceroNuevo() {
           <Aviso tono="advertencia">
             <p className="font-medium">Posible duplicado: ya existe algo parecido.</p>
             <p>{resultado.opId ? 'Elige qué hacer antes de que se guarde.' : 'No se guardó nada. Revisa si es la misma persona.'}</p>
+            {resultado.opId && archivo && <p>La foto se guarda solo si creas el tercero aquí.</p>}
             <ul className="my-2 flex flex-col gap-3">
               {resultado.candidatos.map((c) => (
                 <li key={c.id} className="flex flex-col gap-2">
