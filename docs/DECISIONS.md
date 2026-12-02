@@ -520,3 +520,11 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Catálogo:** un artículo necesita precio para 1 unidad para poder agregarse con un toque; un artículo cuyo único precio empieza en una cantidad mínima mayor aparece «Sin precio».
 - **Límite del escritor:** con un 401 el escritor lanza el mismo `RequiereConexionError` y el aviso dice «Requiere conexión»; distinguir la sesión vencida exige cambiar el escritor (también afecta a los clientes de D-020).
 
+## D-023 · T-M4-05 se parte en 05a y 05b; orden de ventas de H3 — 2026-12-02
+
+- **Por qué:** el detalle del pedido junta confirmar, cancelar, devolver, envío, historial, edición de ítems y «Registrar cobro y finalizar». Con TDD y EGM por tarea, una sola tarea con todo es difícil de revisar (los hallazgos de CAM-51, 52 y 56 salieron de rondas sobre tareas mucho más pequeñas).
+- **T-M4-05a (CAM-58):** detalle, confirmar, cancelar y devolver con motivo, envío, historial y edición de ítems (RF-VEN-10).
+- **T-M4-05b (CAM-114):** «Registrar cobro y finalizar» (RN-VEN-05, E4, E5). Depende de 05a y de T-M4-06, con el que comparte el formulario de cobro.
+- **RF-VEN-10** (editar ítems de un pedido ya creado) figuraba en T-M4-02 pero T-M4-02 solo crea el pedido: pasa a 05a.
+- **Orden de ventas:** T-M4-04 (CAM-57, lista) → T-M4-05a (CAM-58) → T-M4-06 (CAM-59) → T-M4-05b (CAM-114) → T-M4-08 (CAM-98, reembolso) → T-M5-03 (CAM-63) → T-M4-07 (CAM-60, documentos y PDF) → T-M5-04 (CAM-64). El spike de iOS (CAM-84) se hace antes de T-M4-07.
+
