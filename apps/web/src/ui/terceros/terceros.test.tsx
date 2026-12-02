@@ -537,7 +537,7 @@ describe('[RF-TER-04][E14] posible duplicado al crear, con conexión (T-M3-02)',
     srv.perderRespuesta = true
     fireEvent.click(crear)
     expect(await screen.findByText(/no se pudo confirmar/i)).toBeInTheDocument()
-    expect(screen.queryByText(/no se guardó nada\.$/i)).toBeNull()
+    expect(screen.queryByText(/no se guardó nada/i)).toBeNull() // la pantalla no se contradice
   })
 
   it('[RF-TER-04] cliente: si el servidor sigue viendo un parecido al decidir, lo dice', async () => {
@@ -555,5 +555,29 @@ describe('[RF-TER-04][E14] posible duplicado al crear, con conexión (T-M3-02)',
     guardar.mockRejectedValueOnce(new Error('sin espacio'))
     fireEvent.click(await screen.findByRole('button', { name: 'Crear de todos modos' }))
     expect(await screen.findByText(/la foto no se pudo guardar/i)).toBeInTheDocument()
+    expect(screen.queryByText(/pendientes/i)).toBeNull() // ya está aplicado: no hay nada que subir
+  })
+
+  it('[RF-TER-04] proveedor con foto, «Crear de todos modos» sin señal: la foto se guarda con la op que sigue en la cola', async () => {
+    conDuplicado()
+    conFoto('Proveedor')
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.caido = true
+    fireEvent.click(crear)
+    expect(await screen.findByText(/sigue pendiente/i)).toBeInTheDocument()
+    const op = (await db.outbox.toArray())[0]!
+    expect(guardar).toHaveBeenCalledTimes(1)
+    expect(guardar.mock.calls[0]![0]).toMatchObject({ opId: op.op_id, entidad: 'tercero', entidadId: (op.datos as { id: string }).id })
+  })
+
+  it('[RF-TER-04] «Crear otro» no arrastra el aviso de error de la decisión anterior', async () => {
+    conDuplicado()
+    llenarCliente()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    srv.manejadores['tercero.crear'] = () => ({ status: 'revision', resultado: { candidatos: [CANDIDATO] } })
+    fireEvent.click(crear)
+    await screen.findByText(/todavía hay un parecido/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Crear otro' }))
+    expect(screen.queryByText(/todavía hay un parecido/i)).toBeNull()
   })
 })
