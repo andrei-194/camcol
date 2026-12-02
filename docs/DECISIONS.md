@@ -490,3 +490,12 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
   - Sin conexión no hay aviso previo (el servidor no responde); se resuelve al subir en Pendientes, como en [E14].
 - **Sin cambios** en SPEC, PLAN ni servidor.
 - **Foto del proveedor en revisión (EGM de CAM-51):** con la op en revisión la foto no se guarda hasta decidir. «Crear de todos modos» la guarda con el tercero creado; «Usar a …» la descarta y lo avisa (el existente no se modifica). «Decidir después en Pendientes» tampoco la conserva: la foto se vuelve a elegir.
+
+## D-021 · Editar y borrar terceros (T-M3-03, CAM-52) — 2026-12-01
+
+- **Vía de escritura:** `UPDATE` directo con RLS, solo online, igual que el catálogo (PLAN §3 y §5). Sin op en `aplicar_ops` ni migración: nada de esto se encola (D-009).
+- **Reglas** (SPEC RF-TER-06, E19): edición de todos los datos de contacto y los roles con las validaciones del alta; nunca sin rol; cliente exige consentimiento y este no se borra; documento repetido (`23505`) se rechaza con mensaje.
+- **Borrar es lógico** (`deleted_at`) y se permite aunque el tercero tenga pedidos o compras, con confirmación: no rompe referencias y los documentos son inmutables (RN-DOC-01). Se descartó bloquear por pedidos abiertos: para dejar de venderle a alguien basta con que no salga en los selectores.
+- **Hallazgo:** `useTerceros` devolvía también los borrados. Se filtran en la lista, el detalle y los selectores que lean terceros (el catálogo y compras ya filtraban `deleted_at`).
+- **Sin conexión o ⏳ sin subir:** no se edita ni se borra.
+

@@ -97,7 +97,11 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RF-TER-03** Captura de **proveedor/prospecto en campo** (offline): nombre, teléfono, vereda/municipio, ubicación GPS (con captura manual alternativa), productos que ofrece (texto libre), foto opcional, notas.
 - **RF-TER-04** Detección de **posibles duplicados** (mismo teléfono normalizado, mismo documento o nombre muy similar) al crear: online se avisa antes de guardar; offline se resuelve en la revisión al sincronizar.
 - **RF-TER-05** Cliente nuevo exige marcar **consentimiento de tratamiento de datos** (Ley 1581) con fecha; sin él no se guarda (salvo clientes anónimos de mostrador, no contemplados en MVP).
-- **RF-TER-06** Edición y borrado lógico de terceros: solo online.
+- **RF-TER-06** Edición y borrado lógico de terceros: solo online (D-009), por `UPDATE` directo con RLS como el catálogo (PLAN §3), sin op ni migración. Nunca se encola.
+  - **Editar:** nombre, documento, teléfono, email, dirección, municipio, vereda, ubicación, notas, productos que ofrece y roles, con las mismas validaciones del alta (RF-TER-03/05). Un tercero nunca queda sin rol; para ser cliente exige consentimiento (RN-DAT-01); el consentimiento ya dado y su fecha no se borran. Un documento ya usado por otro tercero se rechaza con un mensaje claro.
+  - **Borrar:** marca `deleted_at` con confirmación previa (RNF-UX-03), sin importar si tiene pedidos o compras: los documentos y pedidos conservan los datos del momento y el tercero deja de salir en listas, búsquedas y selectores.
+  - Un tercero aún sin subir (⏳) no se edita ni se borra hasta subirlo. Sin conexión, las acciones dicen «Requiere conexión».
+  - Tras guardar se pide un pull para que el teléfono quede al día.
 
 ### 7.3 Catálogo (CAT)
 - **RF-CAT-01** CRUD de productos y artículos (presentación, unidad, proveedor habitual, banderas `controla_lote`, `controla_vencimiento`, `permite_sin_stock`, tasa de impuesto). Online.
@@ -374,6 +378,9 @@ Dados 3 pendientes locales, cuando se intenta cerrar sesión, entonces se advier
 
 **E14 — Duplicado de proveedor (RF-TER-04, RF-SYN-06)**
 Dado un proveedor capturado offline con un teléfono que ya existe, cuando se sincroniza, entonces la op queda en `revision` con el candidato; si el usuario elige "usar existente", la compra se asocia al proveedor existente sin crear otro.
+
+**E19 — Editar y borrar un tercero (RF-TER-06)**
+Dado un cliente con consentimiento, cuando se edita su teléfono con conexión, entonces el cambio queda en el servidor y en el teléfono tras el pull. Dado un documento que ya tiene otro tercero, cuando se guarda, entonces se rechaza con un mensaje y no cambia nada. Dado un tercero con pedidos, cuando se borra y se confirma, entonces deja de aparecer en la lista y en los selectores y sus pedidos conservan su nombre. Dado el teléfono sin conexión, cuando se pulsa editar o borrar, entonces dice «Requiere conexión» y no se encola nada.
 
 **E15 — Dashboard offline (RF-DSH-05)**
 Dada la app sin conexión, entonces el dashboard muestra la última copia con "datos al hh:mm" y no falla.
