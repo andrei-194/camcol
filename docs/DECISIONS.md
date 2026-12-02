@@ -489,3 +489,4 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
   - **Cliente** (nada guardado): «Abrir a …» lleva a la ficha del existente; «Crear de todos modos» reenvía el alta con `resolucion: crear_igual`. La foto se guarda con la op que sí crea al tercero.
   - Sin conexión no hay aviso previo (el servidor no responde); se resuelve al subir en Pendientes, como en [E14].
 - **Sin cambios** en SPEC, PLAN ni servidor.
+- **Foto del proveedor en revisión (EGM de CAM-51):** con la op en revisión la foto no se guarda hasta decidir. «Crear de todos modos» la guarda con el tercero creado; «Usar a …» la descarta y lo avisa (el existente no se modifica). «Decidir después en Pendientes» tampoco la conserva: la foto se vuelve a elegir.
