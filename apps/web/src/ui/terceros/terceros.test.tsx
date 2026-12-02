@@ -570,6 +570,24 @@ describe('[RF-TER-04][E14] posible duplicado al crear, con conexión (T-M3-02)',
     expect(guardar.mock.calls[0]![0]).toMatchObject({ opId: op.op_id, entidad: 'tercero', entidadId: (op.datos as { id: string }).id })
   })
 
+  it('[RF-TER-04] cliente sin señal al decidir: dice «Requiere conexión», no que «puede que ya se haya creado», y no envía nada', async () => {
+    conDuplicado()
+    llenarCliente()
+    const crear = await screen.findByRole('button', { name: 'Crear de todos modos' })
+    const enviadas = srv.llamadas.length
+    enLinea = false
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+    try {
+      fireEvent.click(crear)
+      expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+      expect(screen.queryByText(/puede que ya se haya creado/i)).toBeNull() // nunca salió nada
+      expect(screen.getByText(/no se guardó nada/i)).toBeInTheDocument()
+      expect(srv.llamadas).toHaveLength(enviadas)
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+    }
+  })
+
   it('[RF-TER-04] «Crear otro» no arrastra el aviso de error de la decisión anterior', async () => {
     conDuplicado()
     llenarCliente()
