@@ -581,7 +581,7 @@ describe('[RF-TER-04][E14] posible duplicado al crear, con conexión (T-M3-02)',
       fireEvent.click(crear)
       expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
       expect(screen.queryByText(/puede que ya se haya creado/i)).toBeNull() // nunca salió nada
-      expect(screen.getByText(/no se guardó nada/i)).toBeInTheDocument()
+      expect(screen.getAllByText(/no se guardó nada/i)).toHaveLength(2) // el párrafo de la revisión y el aviso, coherentes
       expect(srv.llamadas).toHaveLength(enviadas)
     } finally {
       Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })

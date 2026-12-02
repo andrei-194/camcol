@@ -165,6 +165,11 @@ export function TerceroNuevo() {
         setAviso('La aplicación aún no está lista. Intenta de nuevo.')
         return
       }
+      if (!navigator.onLine) {
+        // Sin señal el alta ni sale: se dice tal cual, sin sugerir que el servidor pudo haberlo creado.
+        setAviso('Requiere conexión. Los clientes solo se crean con internet; no se guardó nada.')
+        return
+      }
       const c = await escritor.commit({
         tipo: 'tercero.crear',
         datos: { ...r.datos, resolucion },
