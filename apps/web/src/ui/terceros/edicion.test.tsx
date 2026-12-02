@@ -21,11 +21,7 @@ beforeEach(async () => {
   await db.open()
   api = {
     editarTercero: vi.fn(async () => ({ ok: true })),
-    // Simula el pull que sigue a un borrado: la fila local queda marcada.
-    borrarTercero: vi.fn(async (id: string) => {
-      await db.terceros.update(id, { deleted_at: '2026-12-01T15:00:00Z' })
-      return { ok: true }
-    }),
+    borrarTercero: vi.fn(async () => ({ ok: true })),
   }
   refrescar = vi.fn(async () => {})
   await db.terceros.bulkPut([
@@ -193,18 +189,48 @@ describe('[RF-TER-06][E19] editar', () => {
     expect(screen.queryByLabelText('Nombre')).toBeNull()
   })
 
-  it('doble pulsación: guarda una sola vez', async () => {
+  it('doble envío del formulario: guarda una sola vez (no depende de que el botón esté deshabilitado)', async () => {
     let soltar = () => {}
     api.editarTercero.mockImplementationOnce(() => new Promise((res) => { soltar = () => res({ ok: true }) }))
     montar('/terceros/t2/editar')
     await screen.findByLabelText('Nombre')
     escribir('Teléfono', '3112223344')
-    const boton = screen.getByRole('button', { name: /guardar cambios/i })
-    fireEvent.click(boton)
-    fireEvent.click(boton)
+    const formulario = screen.getByRole('button', { name: /guardar cambios/i }).closest('form')!
+    fireEvent.submit(formulario)
+    fireEvent.submit(formulario)
     soltar()
     await screen.findByText(/cambios guardados/i)
     expect(api.editarTercero).toHaveBeenCalledTimes(1)
+  })
+
+  it('[hallazgo 1] lo guardado se ve al instante, aunque el pull no actualice nada', async () => {
+    montar('/terceros/t2/editar')
+    await screen.findByLabelText('Nombre')
+    escribir('Teléfono', '3112223344')
+    fireEvent.click(screen.getByRole('button', { name: /guardar cambios/i }))
+    await screen.findByText(/cambios guardados/i)
+    expect(await screen.findByText('3112223344')).toBeInTheDocument() // el detalle ya muestra el teléfono nuevo
+    expect((await db.terceros.get('t2'))?.['telefono']).toBe('3112223344')
+  })
+
+  it('[hallazgo 1] agregar el rol cliente actualiza también los roles locales', async () => {
+    montar('/terceros/t1/editar')
+    await screen.findByLabelText('Nombre')
+    fireEvent.click(screen.getByRole('radio', { name: 'Ambos' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /autoriza.*datos/i }))
+    fireEvent.click(screen.getByRole('button', { name: /guardar cambios/i }))
+    await screen.findByText(/cambios guardados/i)
+    expect((await db.terceros.get('t1'))?.roles).toEqual(['cliente', 'proveedor'])
+  })
+
+  it('[hallazgo 2] el pull no bloquea la pantalla: si tarda o nunca responde, igual vuelve al detalle', async () => {
+    refrescar.mockImplementation(() => new Promise<void>(() => {}))
+    montar('/terceros/t2/editar')
+    await screen.findByLabelText('Nombre')
+    escribir('Teléfono', '3112223344')
+    fireEvent.click(screen.getByRole('button', { name: /guardar cambios/i }))
+    expect(await screen.findByText(/cambios guardados/i)).toBeInTheDocument()
+    expect(refrescar).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -255,5 +281,72 @@ describe('[RF-TER-06][RNF-UX-03][E19] borrar', () => {
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sí, borrar' }))
     expect(await screen.findByText(/ya no está disponible/i)).toBeInTheDocument()
     expect(refrescar).toHaveBeenCalledTimes(1)
+  })
+
+  it('[hallazgo 1] al borrar, la fila local queda marcada aunque el pull no actualice nada', async () => {
+    montar('/terceros/t2')
+    fireEvent.click(await screen.findByRole('button', { name: 'Borrar' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sí, borrar' }))
+    await screen.findByText(/tercero borrado/i)
+    expect((await db.terceros.get('t2'))?.['deleted_at']).toBeTruthy()
+  })
+
+  it('[hallazgo 2] el pull tras borrar no bloquea: igual vuelve a la lista', async () => {
+    refrescar.mockImplementation(() => new Promise<void>(() => {}))
+    montar('/terceros/t2')
+    fireEvent.click(await screen.findByRole('button', { name: 'Borrar' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sí, borrar' }))
+    expect(await screen.findByText(/tercero borrado/i)).toBeInTheDocument()
+  })
+
+  it('doble envío de la confirmación: borra una sola vez', async () => {
+    let soltar = () => {}
+    api.borrarTercero.mockImplementationOnce(() => new Promise((res) => { soltar = () => res({ ok: true }) }))
+    montar('/terceros/t2')
+    fireEvent.click(await screen.findByRole('button', { name: 'Borrar' }))
+    const si = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sí, borrar' })
+    fireEvent.click(si)
+    fireEvent.click(si)
+    soltar()
+    await screen.findByText(/tercero borrado/i)
+    expect(api.borrarTercero).toHaveBeenCalledTimes(1)
+  })
+
+  it('si se pierde la señal entre abrir la confirmación y confirmar, dice «Requiere conexión» y no borra', async () => {
+    montar('/terceros/t2')
+    fireEvent.click(await screen.findByRole('button', { name: 'Borrar' }))
+    const si = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sí, borrar' })
+    sinRed()
+    fireEvent.click(si)
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    expect(api.borrarTercero).not.toHaveBeenCalled()
+  })
+
+  it('sesión vencida al borrar: lo dice con el mensaje del servidor, no borra en el teléfono y no pide pull', async () => {
+    api.borrarTercero.mockResolvedValueOnce({ ok: false, motivo: 'sesion', mensaje: 'Tu sesión venció. Vuelve a entrar; lo que escribiste se conserva.' })
+    montar('/terceros/t2')
+    fireEvent.click(await screen.findByRole('button', { name: 'Borrar' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sí, borrar' }))
+    expect(await screen.findByText(/vuelve a entrar/i)).toBeInTheDocument()
+    expect((await db.terceros.get('t2'))?.['deleted_at']).toBeUndefined()
+    expect(refrescar).not.toHaveBeenCalled()
+  })
+})
+
+describe('[hallazgo 3][hallazgo 6] la pantalla sigue a los datos locales', () => {
+  it('si el pull marca borrado al tercero que se está viendo, el detalle se actualiza solo (sin Editar ni Borrar)', async () => {
+    montar('/terceros/t2')
+    await screen.findByRole('button', { name: 'Editar' })
+    await db.terceros.update('t2', { deleted_at: '2026-12-01T16:00:00Z' })
+    expect(await screen.findByText(/borrado/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Editar' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Borrar' })).toBeNull()
+  })
+
+  it('si todos los terceros están borrados, la lista dice que aún no hay terceros (no «sin resultados»)', async () => {
+    await db.terceros.toCollection().modify({ deleted_at: '2026-11-30T10:00:00Z' })
+    montar('/terceros')
+    expect(await screen.findByText(/aún no hay terceros/i)).toBeInTheDocument()
+    expect(screen.queryByText(/sin resultados/i)).toBeNull()
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Tercero } from '../../infra/db/db'
-import { cambiosTercero, filtrarTerceros, formDeTercero, validarForm } from './terceros'
+import { cambiosTercero, filtrarTerceros, formDeTercero, parcheLocal, validarForm } from './terceros'
 
 const AHORA = new Date('2026-12-01T15:00:00Z')
 const proveedor: Tercero = {
@@ -66,6 +66,35 @@ describe('[RF-TER-06][RN-DAT-01][E19] cambios: solo lo que el usuario cambió', 
   it('[RF-TER-06] un tercero nunca queda sin rol y para ser cliente exige consentimiento', () => {
     expect(validarForm({ ...formDeTercero(proveedor), rol: '' }).rol).toBeTruthy()
     expect(validarForm({ ...formDeTercero(proveedor), rol: 'ambos', consentimiento: false }).consentimiento).toBeTruthy()
+  })
+})
+
+describe('[RF-TER-06] más cambios: ubicación, documento y productos', () => {
+  const conUbicacion: Tercero = { ...proveedor, latitud: 5.1, longitud: -74.2 }
+  it('cambiar o vaciar la ubicación manda números o null', () => {
+    expect(cambiosTercero(conUbicacion, { ...formDeTercero(conUbicacion), latitud: '5,3', longitud: '-74.4' }, AHORA)).toEqual({ latitud: 5.3, longitud: -74.4 })
+    expect(cambiosTercero(conUbicacion, { ...formDeTercero(conUbicacion), latitud: '', longitud: '' }, AHORA)).toEqual({ latitud: null, longitud: null })
+  })
+  it('cambiar solo el tipo de documento manda el número con el tipo nuevo', () => {
+    expect(cambiosTercero(proveedor, { ...formDeTercero(proveedor), tipo_documento: 'NIT' }, AHORA)).toEqual({ numero_documento: '1020304050', tipo_documento: 'NIT' })
+  })
+  it('vaciar el documento manda número y tipo en null', () => {
+    expect(cambiosTercero(proveedor, { ...formDeTercero(proveedor), numero_documento: '' }, AHORA)).toEqual({ numero_documento: null, tipo_documento: null })
+  })
+  it('productos que ofrece: se cambia siendo proveedor y no viaja si el rol queda solo cliente (el dato no se borra)', () => {
+    expect(cambiosTercero(proveedor, { ...formDeTercero(proveedor), productos_ofrecidos: 'panela y café' }, AHORA)).toEqual({ productos_ofrecidos: 'panela y café' })
+    const ambos: Tercero = { ...proveedor, roles: ['cliente', 'proveedor'], es_cliente: true, consentimiento_datos: true }
+    expect(cambiosTercero(ambos, { ...formDeTercero(ambos), rol: 'cliente', productos_ofrecidos: 'otra cosa' }, AHORA)).toEqual({ es_proveedor: false })
+  })
+})
+
+describe('[hallazgo 1] parche local: lo que el servidor aceptó se refleja en el teléfono', () => {
+  it('copia las columnas cambiadas y recalcula los roles solo si cambiaron', () => {
+    expect(parcheLocal(proveedor, { telefono: '311' })).toEqual({ telefono: '311' })
+    expect(parcheLocal(proveedor, { es_cliente: true, consentimiento_datos: true, consentimiento_en: 'x' })).toEqual({
+      es_cliente: true, consentimiento_datos: true, consentimiento_en: 'x', roles: ['cliente', 'proveedor'],
+    })
+    expect(parcheLocal({ ...proveedor, roles: ['cliente', 'proveedor'], es_cliente: true }, { es_proveedor: false })).toEqual({ es_proveedor: false, roles: ['cliente'] })
   })
 })
 

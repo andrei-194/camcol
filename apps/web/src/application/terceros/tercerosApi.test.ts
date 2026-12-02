@@ -46,6 +46,18 @@ describe('[RF-TER-06] escrituras de terceros (solo con conexión, UPDATE directo
     expect(llamadas).toContainEqual(['update', { nombre: 'Nuevo' }])
   })
 
+  it('editar: solo viajan columnas editables (lista blanca); nada de deleted_at, created_by ni id', async () => {
+    const { cliente, llamadas } = clienteFalso({ error: null, data: { id: 't1' } })
+    await crearTercerosApi(cliente).editarTercero('t1', { nombre: 'Nuevo', deleted_at: null, created_by: 'x', id: 'otro', es_cliente: true } as never)
+    expect(llamadas).toContainEqual(['update', { nombre: 'Nuevo', es_cliente: true }])
+  })
+
+  it('editar: el consentimiento solo viaja al concederlo, con su fecha', async () => {
+    const { cliente, llamadas } = clienteFalso({ error: null, data: { id: 't1' } })
+    await crearTercerosApi(cliente).editarTercero('t1', { es_cliente: true, consentimiento_datos: true, consentimiento_en: '2026-12-01T15:00:00.000Z' })
+    expect(llamadas).toContainEqual(['update', { es_cliente: true, consentimiento_datos: true, consentimiento_en: '2026-12-01T15:00:00.000Z' }])
+  })
+
   it('borrar: marca deleted_at con la hora y no toca otra columna', async () => {
     const { cliente, llamadas } = clienteFalso({ error: null, data: { id: 't1' } })
     const r = await crearTercerosApi(cliente).borrarTercero('t1')
