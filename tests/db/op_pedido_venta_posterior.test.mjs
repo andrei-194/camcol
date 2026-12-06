@@ -445,6 +445,49 @@ await test('idempotencia de editar_items: el reintento con el mismo op_id no dup
   assert.equal((await itemsDe(p.id)).length, 2);
 });
 
+await test('[egm-lite P1][RN-PAG-01] cobro parcial y dos ítems con id que cambian en sentidos opuestos: sin E_TOTAL en un paso intermedio', async () => {
+  const p = await crearPedido([{ articulo_id: OTRO, cantidad: 2 }, { articulo_id: CREMA, cantidad: 1 }]);   // 44.000 + 22.000 = 66.000
+  await forzar(p.id, 'confirmado');
+  await cobrar(p.id, 66000);
+  // OTRO baja a 1 (−22.000) y CREMA sube a 3 (+44.000): final 88.000 ≥ cobrado, pero actualizar OTRO primero daría 44.000.
+  const x = ok(await aplicar(itemsOp({ pedido_id: p.id, items: [
+    { id: p.items[0], articulo_id: OTRO, cantidad: 1 },
+    { id: p.items[1], articulo_id: CREMA, cantidad: 3 },
+  ] })));
+  assert.equal(num(x.total), 88000);
+});
+
+await test('[egm-lite P2] NaN no pasa por números: cantidad, descuento_pct, descuento_valor, envio_costo y envio_cobrado → DATOS_INVALIDOS', async () => {
+  const p = await crearPedido([{ articulo_id: CAFE, cantidad: 1 }]);
+  const it = (extra) => [{ id: p.items[0], articulo_id: CAFE, cantidad: 1, ...extra }];
+  falla(await aplicar(itemsOp({ pedido_id: p.id, items: it({ cantidad: 'NaN' }) })), 'DATOS_INVALIDOS');
+  falla(await aplicar(itemsOp({ pedido_id: p.id, items: it({ descuento_pct: 'NaN' }) })), 'DATOS_INVALIDOS');
+  falla(await aplicar(itemsOp({ pedido_id: p.id, items: it({}), descuento_valor: 'NaN' })), 'DATOS_INVALIDOS');
+  falla(await aplicar(envioOp({ pedido_id: p.id, envio_costo: 'NaN' })), 'DATOS_INVALIDOS');
+  falla(await aplicar(envioOp({ pedido_id: p.id, envio_cobrado: 'NaN' })), 'DATOS_INVALIDOS');
+  const f = await fila(p.id);
+  assert.equal(num(f.total), 15000);
+  assert.equal(num(f.envio_cobrado), 0);
+});
+
+await test('[egm-lite P3] la op calcula con lo que la columna guarda: cantidad a 3 decimales y descuento_pct a 2', async () => {
+  const p = await crearPedido([{ articulo_id: CREMA, cantidad: 1 }]);
+  const x = ok(await aplicar(itemsOp({ pedido_id: p.id, items: [{ id: p.items[0], articulo_id: CREMA, cantidad: 1.0004, descuento_pct: 10.004 }] })));
+  const i = (await itemsDe(p.id))[0];
+  assert.equal(num(i.cantidad), 1);
+  assert.equal(num(i.descuento_pct), 10);
+  assert.equal(num(x.total), 19800, 'el total devuelto es el que quedó guardado');
+  assert.equal(num((await fila(p.id)).total), 19800);
+  // Un ítem sin cambios (cantidad 1.0004 ≈ 1) conserva su precio de lista: no se reprecia.
+  await db.query(`update precios set precio = 23000 where articulo_id = $1`, [CREMA]);
+  try {
+    ok(await aplicar(itemsOp({ pedido_id: p.id, items: [{ id: p.items[0], articulo_id: CREMA, cantidad: 1.0004, descuento_pct: 10 }] })));
+    assert.equal(num((await itemsDe(p.id))[0].precio_lista), 22000);
+  } finally {
+    await db.query(`update precios set precio = 22000 where articulo_id = $1`, [CREMA]);
+  }
+});
+
 // ------------------------------------------------------------------ editar_envio
 console.log('\n  editar_envio');
 
