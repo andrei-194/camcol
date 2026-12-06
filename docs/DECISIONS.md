@@ -537,3 +537,12 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Detalle:** cada fila enlaza a `/ventas/:id`, que hasta T-M4-05a (CAM-58) muestra «llega pronto» con «Volver» a `/ventas`.
 - **Robustez:** una fila local incompleta (sin ítems, pagos, total o fecha) nunca tira abajo la lista; `total` y `valor` de pagos solo cuentan si son números de verdad. Si los clientes no se pueden leer, la pantalla lo avisa y la búsqueda por cliente se desactiva; «Desde» posterior a «Hasta» también se avisa.
 
+## D-025 · Ops de pedido de venta en el servidor (T-M1-20, CAM-115) — 2026-12-06
+
+- **Hallazgo** al empezar T-M4-05a (CAM-58): `aplicar_ops` solo tiene `pedido_venta.crear` para ventas y la 0013 cerró la escritura directa. Sin op no hay forma de confirmar, cancelar, devolver ni finalizar un pedido, ni de editar sus ítems o su envío. Las tareas de servidor (T-M1-xx) no lo cubrían; sí lo hicieron para compras (T-M1-19, D-018).
+- **Decisión:** nueva tarea T-M1-20 antes de T-M4-05a, con la migración `0019` y tres ops (`cambiar_estado`, `editar_items`, `editar_envio`), contrato en PLAN §4.3. T-M4-05a queda solo con la pantalla.
+- **`finalizado` entra ya en `cambiar_estado`** aunque su pantalla es de T-M4-05b (CAM-114): el servidor decide (regla 3) y así no hace falta una `0020` solo para eso. T-M4-05b no cambia el servidor.
+- **Solo con conexión** (D-009), igual que `pedido_venta.crear`.
+- **Valores por defecto tomados (a revisar):** (a) `editar_items` **reemplaza** la lista completa y el servidor recalcula precios con `precio_para` (el precio del cliente solo da la advertencia `PRECIO_CAMBIO`); (b) en `finalizado` solo se completan `transportadora` y `guia` (RN-VEN-03); (c) `devuelto` y `cancelado` aceptan cobros previos sin cambiar de estado (RN-VEN-02).
+- **Revisión:** `egm-review` del contrato antes de la prueba en rojo (lo lanza el socio) y `egm-lite` al terminar.
+
