@@ -17,6 +17,13 @@ type Obj = Record<string, unknown>
 const obj = (v: unknown): Obj => (v && typeof v === 'object' ? (v as Obj) : {})
 const num = (v: unknown): number => (typeof v === 'number' ? v : 0)
 
+const TEXTO_ESTADO_PEDIDO: Record<string, string> = {
+  confirmado: 'Confirmar pedido',
+  finalizado: 'Finalizar pedido',
+  cancelado: 'Cancelar pedido',
+  devuelto: 'Registrar devolución del pedido',
+}
+
 /** Descripción de la op sin la antigüedad. Los nombres se buscan en el caché local; si faltan, se omiten. */
 export async function resumirOp(db: CaminoDB, op: OpOutbox): Promise<string> {
   const d = obj(op.datos)
@@ -57,6 +64,12 @@ export async function resumirOp(db: CaminoDB, op: OpOutbox): Promise<string> {
       return `Foto de ${String(d['entidad'] ?? 'registro')}`
     case 'pedido_venta.crear':
       return 'Pedido de venta'
+    case 'pedido_venta.cambiar_estado':
+      return TEXTO_ESTADO_PEDIDO[String(d['estado'])] ?? 'Cambiar estado del pedido'
+    case 'pedido_venta.editar_items':
+      return 'Editar ítems del pedido'
+    case 'pedido_venta.editar_envio':
+      return 'Editar envío del pedido'
     default:
       return op.tipo
   }

@@ -1,5 +1,7 @@
 // T-M1-19 (CAM-112) · RF-COM-03/05/08: las tres ops posteriores de la orden de compra en el cliente (PLAN §4.3).
 // `recibir` y `pagar` funcionan sin conexión (D-009); `cancelar` requiere conexión y nunca se encola.
+// T-M1-20 (CAM-115) · D-025: las tres ops posteriores del pedido de venta (`cambiar_estado`, `editar_items`, `editar_envio`)
+// tampoco se encolan nunca.
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CaminoDB } from '../db/db'
@@ -48,6 +50,36 @@ describe('tipos de op posteriores de la orden de compra', () => {
   })
 })
 
+describe('tipos de op posteriores del pedido de venta (T-M1-20)', () => {
+  const PEDIDO = '33333333-3333-3333-3333-333333333333'
+  const ART = '44444444-4444-4444-4444-444444444444'
+  it('[RF-VEN-05][D-009] las tres están registradas y NO admiten offline', () => {
+    for (const t of ['pedido_venta.cambiar_estado', 'pedido_venta.editar_items', 'pedido_venta.editar_envio']) {
+      expect(TIPOS_OP[t], t).toBeDefined()
+      expect(TIPOS_OP[t]?.admiteOffline, t).toBe(false)
+    }
+  })
+  it('cambiar_estado: exige pedido_id y un estado de destino válido (no recibido)', () => {
+    expect(ok('pedido_venta.cambiar_estado', { pedido_id: PEDIDO, estado: 'confirmado' })).toBe(true)
+    expect(ok('pedido_venta.cambiar_estado', { pedido_id: PEDIDO, estado: 'cancelado', motivo: 'x' })).toBe(true)
+    expect(ok('pedido_venta.cambiar_estado', { pedido_id: PEDIDO, estado: 'recibido' })).toBe(false)
+    expect(ok('pedido_venta.cambiar_estado', { pedido_id: PEDIDO })).toBe(false)
+    expect(ok('pedido_venta.cambiar_estado', { estado: 'confirmado' })).toBe(false)
+  })
+  it('editar_items: exige pedido_id y al menos un ítem con artículo y cantidad positiva', () => {
+    expect(ok('pedido_venta.editar_items', { pedido_id: PEDIDO, items: [{ articulo_id: ART, cantidad: 1 }] })).toBe(true)
+    expect(ok('pedido_venta.editar_items', { pedido_id: PEDIDO, items: [] })).toBe(false)
+    expect(ok('pedido_venta.editar_items', { pedido_id: PEDIDO, items: [{ articulo_id: ART, cantidad: 0 }] })).toBe(false)
+    expect(ok('pedido_venta.editar_items', { items: [{ articulo_id: ART, cantidad: 1 }] })).toBe(false)
+  })
+  it('editar_envio: exige pedido_id; los costos no pueden ser negativos', () => {
+    expect(ok('pedido_venta.editar_envio', { pedido_id: PEDIDO, guia: 'G1', envio_costo: 8000 })).toBe(true)
+    expect(ok('pedido_venta.editar_envio', { pedido_id: PEDIDO, transportadora: null })).toBe(true)
+    expect(ok('pedido_venta.editar_envio', { pedido_id: PEDIDO, envio_costo: -1 })).toBe(false)
+    expect(ok('pedido_venta.editar_envio', { guia: 'G1' })).toBe(false)
+  })
+})
+
 describe('resumirOp de las ops posteriores', () => {
   let db: CaminoDB
   beforeEach(async () => {
@@ -61,5 +93,15 @@ describe('resumirOp de las ops posteriores', () => {
     expect(await resumirOp(db, op('orden_compra.recibir', { orden_id: ORDEN }))).toBe('Recibir compra')
     expect(await resumirOp(db, op('orden_compra.pagar', { orden_id: ORDEN }))).toBe('Pagar compra')
     expect(await resumirOp(db, op('orden_compra.cancelar', { orden_id: ORDEN }))).toBe('Cancelar compra')
+  })
+
+  it('[T-M1-20] las ops del pedido de venta dicen qué hacen', async () => {
+    const P = '33333333-3333-3333-3333-333333333333'
+    expect(await resumirOp(db, op('pedido_venta.cambiar_estado', { pedido_id: P, estado: 'confirmado' }))).toBe('Confirmar pedido')
+    expect(await resumirOp(db, op('pedido_venta.cambiar_estado', { pedido_id: P, estado: 'finalizado' }))).toBe('Finalizar pedido')
+    expect(await resumirOp(db, op('pedido_venta.cambiar_estado', { pedido_id: P, estado: 'cancelado' }))).toBe('Cancelar pedido')
+    expect(await resumirOp(db, op('pedido_venta.cambiar_estado', { pedido_id: P, estado: 'devuelto' }))).toBe('Registrar devolución del pedido')
+    expect(await resumirOp(db, op('pedido_venta.editar_items', { pedido_id: P }))).toBe('Editar ítems del pedido')
+    expect(await resumirOp(db, op('pedido_venta.editar_envio', { pedido_id: P }))).toBe('Editar envío del pedido')
   })
 })

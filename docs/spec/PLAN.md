@@ -114,7 +114,7 @@ Todas solo hacia adelante. Los nombres de los CHECK de 0001 son anónimos.
 | `0016_movimientos_solo_internos` | Insert directo de movimientos solo `ajuste` y `merma` (H-16) | Hecha |
 | `0017_reembolsos` | Reembolsos y control de sobrepago (T-M1-18, CAM-97) | Hecha |
 | `0018_ops_orden_compra` | Ops `orden_compra.recibir`, `orden_compra.pagar` y `orden_compra.cancelar` (T-M1-19, CAM-112) | Hecha |
-| `0019_ops_pedido_venta` | Ops `pedido_venta.cambiar_estado`, `pedido_venta.editar_items` y `pedido_venta.editar_envio` (T-M1-20, CAM-115) | Pendiente |
+| `0019_ops_pedido_venta` | Ops `pedido_venta.cambiar_estado`, `pedido_venta.editar_items` y `pedido_venta.editar_envio` (T-M1-20, CAM-115) | Hecha |
 
 Endurecimiento vigente (0004 y 0014): `set search_path` fijo en todas las funciones (`detectar_duplicados_tercero` usa `public, extensions` porque `pg_trgm` vive en `extensions`); ninguna función ejecutable por `anon`, sin excepciones; `REVOKE` de tablas a `anon`.
 
@@ -171,7 +171,7 @@ Servidor: crea PV en `recibido`; fija `tasa_impuesto` desde el artículo (autori
 - Atomicidad: cualquier fallo deshace cliente nuevo, pedido e ítems. Idempotencia por `op_id` (`ya_aplicada`, sin duplicar cliente). No reserva ni mueve stock (RF-VEN-08).
 - Salida: `{pedido_id, cliente_id, estado:'recibido', subtotal, impuestos, total, item_ids, advertencias}`. Como en 0008/0009, `pedidos_venta.op_id` queda nulo.
 
-**Operaciones posteriores del pedido de venta (T-M1-20, CAM-115, `0019_ops_pedido_venta.sql`, a implementar; D-025).** `pedido_venta.crear` crea el pedido en `recibido`. Lo que pasa después (cambiar de estado, editar los ítems, editar el envío) tiene una op cada uno, para no escribir directo en las tablas (regla 4 de `AGENTS.md`). Son las funciones `op_pedido_venta_cambiar_estado`, `op_pedido_venta_editar_items` y `op_pedido_venta_editar_envio`, cada una con su fila en `tipos_op`, `SECURITY INVOKER` y `search_path = public, extensions` (como 0010). No necesitan `grant` (default privileges de 0014). Todas requieren conexión (D-009). **Alcance:** la op es la vía única de la PWA por convención; la RLS todavía deja escribir directo a un miembro (`escritura_directa.test.mjs`), y 0019 no lo cambia. Las alternativas descartadas (una sola `pedido_venta.actualizar`, ops por ítem) y los valores por defecto a revisar están en D-025.
+**Operaciones posteriores del pedido de venta (T-M1-20, CAM-115, `0019_ops_pedido_venta.sql`; D-025).** `pedido_venta.crear` crea el pedido en `recibido`. Lo que pasa después (cambiar de estado, editar los ítems, editar el envío) tiene una op cada uno, para no escribir directo en las tablas (regla 4 de `AGENTS.md`). Son las funciones `op_pedido_venta_cambiar_estado`, `op_pedido_venta_editar_items` y `op_pedido_venta_editar_envio`, cada una con su fila en `tipos_op`, `SECURITY INVOKER` y `search_path = public, extensions` (como 0010). No necesitan `grant` (default privileges de 0014). Todas requieren conexión (D-009). **Alcance:** la op es la vía única de la PWA por convención; la RLS todavía deja escribir directo a un miembro (`escritura_directa.test.mjs`), y 0019 no lo cambia. Las alternativas descartadas (una sola `pedido_venta.actualizar`, ops por ítem) y los valores por defecto a revisar están en D-025.
 
 Reglas comunes a las tres, con el mismo patrón de 0018:
 - **Bloqueo.** Cada función empieza con `select … from pedidos_venta where id = … and deleted_at is null for update`; lo que lee después (ítems, pagos, stock) lo lee ya bloqueado.
