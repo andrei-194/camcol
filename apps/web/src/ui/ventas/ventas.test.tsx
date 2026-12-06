@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../../application/auth/AuthProvider'
 import type { CatalogoApi } from '../../application/catalogo/catalogoApi'
 import { CatalogoProvider } from '../../application/catalogo/contexto'
@@ -63,7 +63,7 @@ describe('[RF-VEN-06] lista de pedidos', () => {
     montar()
     expect(await screen.findByRole('heading', { level: 1, name: 'Ventas' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Nuevo pedido' })).toHaveAttribute('href', '/ventas/nuevo')
-    expect(screen.getByText(/abiertos y finalizados de los últimos 90 días/i)).toBeInTheDocument()
+    expect(screen.getByText(/guardados en este teléfono: abiertos y finalizados recientes/i)).toBeInTheDocument()
   })
 
   it('muestra cada pedido con cliente, estado, total, fecha y origen, el más reciente primero, y enlaza a su detalle', async () => {
@@ -203,6 +203,53 @@ describe('[RF-VEN-06] filtros', () => {
     montar()
     await screen.findByRole('list', { name: 'Pedidos' })
     for (const e of ['Estado', 'Origen', 'Buscar cliente', 'Desde', 'Hasta']) expect(screen.getByLabelText(e)).toBeInTheDocument()
+  })
+})
+
+describe('[RF-VEN-06] robustez de la pantalla (hallazgos de egm-lite)', () => {
+  it('un pedido con deleted_at no aparece', async () => {
+    await sembrar()
+    await db.pedidos_venta.put(pedido('borrado', { deleted_at: '2026-12-01T10:00:00Z', total: 99999 }))
+    montar()
+    await screen.findByRole('list', { name: 'Pedidos' })
+    expect(filas()).toHaveLength(5)
+    expect(screen.getByRole('button', { name: /Todos 5/ })).toBeInTheDocument()
+  })
+
+  it('si no se pueden leer los clientes lo dice y no deja «…» en las filas', async () => {
+    await sembrar()
+    vi.spyOn(db.terceros, 'toArray').mockRejectedValue(new Error('falla'))
+    montar()
+    await screen.findByRole('list', { name: 'Pedidos' })
+    expect(await screen.findByText(/no se pudieron leer los clientes/i)).toBeInTheDocument()
+    expect(nombresEnLista().every((n) => n !== '…')).toBe(true)
+  })
+
+  it('mientras los clientes cargan, buscar por cliente no muestra «Sin resultados» falso', async () => {
+    await sembrar()
+    vi.spyOn(db.terceros, 'toArray').mockReturnValue(new Promise(() => {}) as never)
+    montar()
+    await screen.findByRole('list', { name: 'Pedidos' })
+    fireEvent.change(screen.getByLabelText('Buscar cliente'), { target: { value: 'sol' } })
+    expect(screen.queryByText(/sin resultados/i)).toBeNull()
+  })
+
+  it('Desde posterior a Hasta avisa en vez de mostrar una lista vacía sin explicación', async () => {
+    await sembrar()
+    montar()
+    await screen.findByRole('list', { name: 'Pedidos' })
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-02' } })
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-12-01' } })
+    expect(await screen.findByText(/«Desde» es posterior a «Hasta»/)).toBeInTheDocument()
+  })
+
+  it('un estado sin segmento (finalizado) lista sus pedidos y no marca ninguna vista', async () => {
+    await sembrar()
+    montar()
+    await screen.findByRole('list', { name: 'Pedidos' })
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'finalizado' } })
+    expect(filas()).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /Todos|Por confirmar|Esperando pago/ }).filter((b) => b.getAttribute('aria-pressed') === 'true')).toHaveLength(0)
   })
 })
 

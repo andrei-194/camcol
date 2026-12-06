@@ -100,3 +100,37 @@ describe('[RF-VEN-06][RN-PAG-01] la fila de la lista', () => {
     expect(filaVenta({ id: 'r', total: 'mucho', pagos: 'x' }, nombres)).toMatchObject({ id: 'r', total: 0, saldo: 0, estado: '', origen: '' })
   })
 })
+
+describe('[RF-VEN-06] pedidos borrados, números estrictos y fechas raras (hallazgos de egm-lite)', () => {
+  it('un pedido con deleted_at no sale en la lista ni en los contadores', () => {
+    const con = [...todos, pedido('b', { deleted_at: '2026-12-01T10:00:00Z', estado: 'recibido' })]
+    expect(ids(filtrarPedidos(con, clientes, f()))).not.toContain('b')
+    expect(contarVistas(con)).toEqual({ todos: 5, recibido: 2, confirmado: 1 })
+  })
+
+  it('total y valor de pagos solo cuentan si son números de verdad: «», null, true o [] no valen 0 ni 1 por accidente', () => {
+    for (const malo of ['', '  ', null, true, [], {}, 'abc']) {
+      expect(filaVenta(pedido('x', { total: malo }), null).total).toBe(0)
+    }
+    expect(filaVenta(pedido('x', { total: '75000' }), null).total).toBe(75000)
+    const pagos = [{ direccion: 'cobro', valor: true }, { direccion: 'cobro', valor: '' }, { direccion: 'cobro', valor: null }, { direccion: 'cobro', valor: '20000' }]
+    expect(filaVenta(pedido('x', { total: 100000, pagos }), null).saldo).toBe(80000)
+  })
+
+  it('Desde posterior a Hasta no devuelve nada', () => {
+    expect(ids(filtrarPedidos(todos, clientes, f({ desde: '2026-12-02', hasta: '2026-12-01' })))).toEqual([])
+  })
+
+  it('una fecha de calendario (AAAA-MM-DD, sin hora) cae en su mismo día', () => {
+    const dia = [pedido('d', { fecha: '2026-12-02' })]
+    expect(ids(filtrarPedidos(dia, clientes, f({ desde: '2026-12-02', hasta: '2026-12-02' })))).toEqual(['d'])
+    expect(ids(filtrarPedidos(dia, clientes, f({ hasta: '2026-12-01' })))).toEqual([])
+  })
+
+  it('un estado desconocido se lista y solo se encuentra con «Todos»', () => {
+    const raro = [pedido('e', { estado: 'archivado' })]
+    expect(ids(filtrarPedidos(raro, clientes, f()))).toEqual(['e'])
+    expect(ids(filtrarPedidos(raro, clientes, f({ estado: 'recibido' })))).toEqual([])
+    expect(contarVistas(raro)).toEqual({ todos: 1, recibido: 0, confirmado: 0 })
+  })
+})
