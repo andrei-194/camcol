@@ -137,7 +137,9 @@ begin
   end if;
   if p ? 'descuento_valor' then
     v_desc := (p ->> 'descuento_valor')::numeric;
-    if v_desc is null or v_desc < 0 then raise exception 'DATOS_INVALIDOS: descuento_valor debe ser un numero >= 0'; end if;
+    if v_desc is null or v_desc = 'NaN'::numeric or v_desc < 0 then
+      raise exception 'DATOS_INVALIDOS: descuento_valor debe ser un numero >= 0';
+    end if;
   else
     v_desc := v_pv.descuento_valor;
   end if;
@@ -147,8 +149,12 @@ begin
     v_it := v_items -> i;
     if jsonb_typeof(v_it) <> 'object' then raise exception 'DATOS_INVALIDOS: item % mal formado', i; end if;
     v_art := (v_it ->> 'articulo_id')::uuid;
-    v_cant := (v_it ->> 'cantidad')::numeric;
-    v_pct := coalesce(nullif(v_it ->> 'descuento_pct', '')::numeric, 0);
+    -- La op calcula con lo que la columna guarda (cantidad a 3 decimales, descuento_pct a 2).
+    v_cant := round((v_it ->> 'cantidad')::numeric, 3);
+    v_pct := round(coalesce(nullif(v_it ->> 'descuento_pct', '')::numeric, 0), 2);
+    if v_cant = 'NaN'::numeric or v_pct = 'NaN'::numeric then      -- NaN pasaría todas las comparaciones
+      raise exception 'DATOS_INVALIDOS: el item % tiene un numero invalido', i;
+    end if;
     if v_art is null or v_cant is null then raise exception 'DATOS_INVALIDOS: item % requiere articulo_id y cantidad', i; end if;
     if v_cant <= 0 then raise exception 'DATOS_INVALIDOS: la cantidad del item % debe ser mayor que cero', i; end if;
     if v_pct < 0 or v_pct > 100 then raise exception 'DATOS_INVALIDOS: el descuento del item % debe estar entre 0 y 100', i; end if;
@@ -205,7 +211,7 @@ begin
     raise exception 'E_TOTAL: el total (%) no puede quedar por debajo de lo cobrado neto (%)', v_total, v_neto;
   end if;
 
-  -- Escritura: el descuento primero si baja (el total solo sube) y al final si sube; ítems: insertar, actualizar, borrar.
+  -- Escritura: el descuento primero si baja (el total solo sube) y al final si sube; ítems: insertar, actualizar (una sentencia), borrar.
   if v_desc < v_pv.descuento_valor then
     update pedidos_venta set descuento_valor = v_desc where id = v_pv.id;
   end if;
@@ -215,12 +221,13 @@ begin
       values (v_ids[i], v_pv.id, v_arts[i], v_cants[i], v_listas[i], v_pcts[i], v_unit[i], v_tasas[i]);
     end if;
   end loop;
-  for i in 1 .. v_n loop
-    update pedidos_venta_items
-       set articulo_id = v_arts[i], cantidad = v_cants[i], precio_lista = v_listas[i], descuento_pct = v_pcts[i],
-           precio_unitario = v_unit[i], tasa_impuesto = v_tasas[i]
-     where id = v_ids[i] and pedido_id = v_pv.id;
-  end loop;
+  -- Un solo UPDATE: los triggers AFTER ROW (pvi_recalc, pv_totales) corren al terminar la sentencia, con el estado
+  -- final, así que ninguna actualización intermedia baja el total por debajo de lo cobrado.
+  update pedidos_venta_items i
+     set articulo_id = t.art, cantidad = t.cant, precio_lista = t.lista, descuento_pct = t.pct,
+         precio_unitario = t.unit, tasa_impuesto = t.tasa
+    from unnest(v_ids, v_arts, v_cants, v_pcts, v_listas, v_unit, v_tasas) as t(id, art, cant, pct, lista, unit, tasa)
+   where i.id = t.id and i.pedido_id = v_pv.id;
   delete from pedidos_venta_items where pedido_id = v_pv.id and id <> all (v_ids);
   if v_desc > v_pv.descuento_valor then
     update pedidos_venta set descuento_valor = v_desc where id = v_pv.id;
@@ -283,11 +290,11 @@ begin
   end if;
   if h_costo then
     v_costo := (p ->> 'envio_costo')::numeric;
-    if v_costo is null or v_costo < 0 then raise exception 'DATOS_INVALIDOS: envio_costo debe ser un numero >= 0'; end if;
+    if v_costo is null or v_costo = 'NaN'::numeric or v_costo < 0 then raise exception 'DATOS_INVALIDOS: envio_costo debe ser un numero >= 0'; end if;
   end if;
   if h_cobr then
     v_cobr := (p ->> 'envio_cobrado')::numeric;
-    if v_cobr is null or v_cobr < 0 then raise exception 'DATOS_INVALIDOS: envio_cobrado debe ser un numero >= 0'; end if;
+    if v_cobr is null or v_cobr = 'NaN'::numeric or v_cobr < 0 then raise exception 'DATOS_INVALIDOS: envio_cobrado debe ser un numero >= 0'; end if;
     v_total := v_pv.subtotal - v_pv.descuento_valor + v_pv.impuestos + v_cobr;
     v_neto := pv_cobrado_neto(v_pv.id);
     if v_total < v_neto then
