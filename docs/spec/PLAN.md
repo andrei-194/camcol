@@ -131,7 +131,7 @@ Reglas del servidor:
 - `revision` y `error` **no** registran la op: se puede reenviar.
 - Solo miembros (`es_miembro()`); si no, cada op devuelve `NO_AUTORIZADO`.
 - **Registro de tipos:** tabla `tipos_op(tipo, funcion)`. Cada tarea añade su tipo con un `INSERT` en su migración y una función `f(datos jsonb) returns jsonb` en `public`, sin tocar el núcleo. La función devuelve el resultado (p. ej. ids); devuelve un objeto con `"_revision": true` para pedir revisión (la clave se quita de la salida); rechaza con `RAISE EXCEPTION 'CODIGO: mensaje'` (CODIGO en mayúsculas y guion bajo, se devuelve tal cual).
-- Códigos del núcleo: `TIPO_DESCONOCIDO`, `DATOS_INVALIDOS` (op mal formada, o errores de tipo/not null/check/FK de Postgres, clases 22 y 23), `NO_AUTORIZADO` (también RLS, 42501), `E_DUPLICADO` (unicidad inesperada), `ERROR_INTERNO`. Los manejadores añaden los suyos: `E_ESTADO`, `E_STOCK`, `E_REF`, `E_FECHA`, etc. Una entrada que no sea arreglo lanza `DATOS_INVALIDOS` (error de la llamada completa).
+- Códigos del núcleo: `TIPO_DESCONOCIDO`, `DATOS_INVALIDOS` (op mal formada, o errores de tipo/not null/check/FK de Postgres, clases 22 y 23), `NO_AUTORIZADO` (también RLS, 42501), `E_DUPLICADO` (unicidad inesperada), `ERROR_INTERNO`. Los manejadores añaden los suyos: `E_ESTADO`, `E_STOCK`, `E_PAGO`, `E_ENVIO`, `E_TOTAL`, `E_REF`, `E_FECHA`, etc. Una entrada que no sea arreglo lanza `DATOS_INVALIDOS` (error de la llamada completa).
 - `fecha` de negocio del cliente se acepta si ≤ `now() + 1 day`; si no → `E_FECHA` (lo valida cada manejador).
 - Corre como **SECURITY INVOKER** (RLS aplica), `search_path = public`.
 
@@ -171,50 +171,65 @@ Servidor: crea PV en `recibido`; fija `tasa_impuesto` desde el artículo (autori
 - Atomicidad: cualquier fallo deshace cliente nuevo, pedido e ítems. Idempotencia por `op_id` (`ya_aplicada`, sin duplicar cliente). No reserva ni mueve stock (RF-VEN-08).
 - Salida: `{pedido_id, cliente_id, estado:'recibido', subtotal, impuestos, total, item_ids, advertencias}`. Como en 0008/0009, `pedidos_venta.op_id` queda nulo.
 
-**Operaciones posteriores del pedido de venta (T-M1-20, CAM-115, `0019_ops_pedido_venta.sql`, pendiente; D-025).** `pedido_venta.crear` nace el pedido en `recibido`. Lo que pasa después tiene una op cada uno, porque la 0013 cerró la escritura directa (regla 4). Son `op_pedido_venta_cambiar_estado`, `op_pedido_venta_editar_items` y `op_pedido_venta_editar_envio`, cada una con su fila en `tipos_op`, `SECURITY INVOKER` y `search_path = public, extensions` (como 0010). Las tres **requieren conexión** (D-009) y no necesitan `grant` (0014).
+**Operaciones posteriores del pedido de venta (T-M1-20, CAM-115, `0019_ops_pedido_venta.sql`, a implementar; D-025).** `pedido_venta.crear` crea el pedido en `recibido`. Lo que pasa después (cambiar de estado, editar los ítems, editar el envío) tiene una op cada uno, para no escribir directo en las tablas (regla 4 de `AGENTS.md`). Son las funciones `op_pedido_venta_cambiar_estado`, `op_pedido_venta_editar_items` y `op_pedido_venta_editar_envio`, cada una con su fila en `tipos_op`, `SECURITY INVOKER` y `search_path = public, extensions` (como 0010). No necesitan `grant` (default privileges de 0014). Todas requieren conexión (D-009). **Alcance:** la op es la vía única de la PWA por convención; la RLS todavía deja escribir directo a un miembro (`escritura_directa.test.mjs`), y 0019 no lo cambia. Las alternativas descartadas (una sola `pedido_venta.actualizar`, ops por ítem) y los valores por defecto a revisar están en D-025.
 
-Reglas comunes:
-- **Bloqueo.** Abren con `select … from pedidos_venta where id = … and deleted_at is null for update`; todo lo demás (ítems, pagos) se lee después del bloqueo.
-- **Orden de las validaciones** (antes que los triggers, porque sus mensajes no llevan código): `pedido_id` ausente o no uuid (`DATOS_INVALIDOS`) → el pedido existe (`E_REF`) → estado (`E_ESTADO`) → campos (`DATOS_INVALIDOS`, `E_REF`, `E_PRECIO`) → reglas de la transición.
-- **Idempotencia** por `op_id` (`aplicar_ops`). Un reintento tras una respuesta perdida no repite el efecto: `ya_aplicada`.
-- Los totales, la reserva y el stock los calculan los triggers de 0001 (`comprometido` sale de los ítems de los pedidos `confirmado`, así que editar ítems ajusta la reserva sola; el cliente no manda `subtotal`, `impuestos` ni `total`).
+Reglas comunes a las tres, con el mismo patrón de 0018:
+- **Bloqueo.** Cada función empieza con `select … from pedidos_venta where id = … and deleted_at is null for update`; lo que lee después (ítems, pagos, stock) lo lee ya bloqueado.
+- **Orden de las validaciones.** `pedido_id` ausente o que no es uuid (`DATOS_INVALIDOS`) → el pedido existe y no está borrado (`E_REF`) → las reglas propias de la op, en el orden de su ficha. Los triggers (`trg_pv_estado`, `trg_pv_validar`, `pv_candado`, `pv_totales`, `trg_pvi_guard`) siguen activos como **red de seguridad**; la op valida antes porque sus mensajes no llevan un código válido para `aplicar_ops` y saldrían como `ERROR_INTERNO`.
+- **Idempotencia** por `op_id` (`aplicar_ops`); el reintento devuelve `ya_aplicada` con el resultado guardado en `sync_ops`. `pedidos_venta.op_id` queda nulo, como en 0008-0010. **Límite conocido:** un reintento concurrente de `cambiar_estado` con el mismo `op_id` espera el bloqueo y puede dar `E_ESTADO` en vez de `ya_aplicada`; la PWA lo trata como éxito si el pedido ya está en el estado pedido.
+- **Totales, reserva y stock.** Los calculan los triggers de 0001 (`pvi_recalc`, `pv_totales`; `v_stock.comprometido` sale de los ítems de los pedidos `confirmado`, así que editar ítems de un `confirmado` ajusta la reserva sin intervención de la op). Si el cliente manda `subtotal`, `impuestos` o `total`, se ignoran. El subtotal es `Σ round(cantidad·precio_unitario, 2)` y `total = subtotal − descuento_valor + impuestos + envio_cobrado`.
+- **Códigos.** `E_ENVIO` y `E_TOTAL` se añaden a los del núcleo de §4.3 (junto a `E_ESTADO`, `E_STOCK`, `E_PAGO`, `E_REF`). `E_REF` cubre pedido, artículo e ítem inexistentes o ajenos.
 
 `pedido_venta.cambiar_estado` (requiere conexión)
 ```json
 { "pedido_id": "uuid",
   "estado": "confirmado | finalizado | cancelado | devuelto",
-  "motivo": "texto",
-  "entrega_tipo": "transportadora | propia | recoge",
-  "envio_costo": 0 }
+  "motivo?": "texto" }
 ```
-- `estado` es el destino. La transición debe cumplir `pv_transicion_valida`; si no, `E_ESTADO` (también repetir el estado actual).
-- `motivo` es obligatorio y con contenido tras `btrim` en `cancelado` y `devuelto` (`DATOS_INVALIDOS`); en los otros destinos se ignora. Se guarda en `motivo_estado` y `trg_pv_estado` lo copia a `eventos_estado` (RF-VEN-07).
-- `confirmado`: exige al menos un ítem (`DATOS_INVALIDOS`, RN-VEN-01). Reserva sin mover stock físico.
-- `finalizado`: `entrega_tipo` y `envio_costo` son opcionales y, si vienen, se guardan antes de la transición (si no, valen los del pedido). Con `transportadora`, `envio_costo > 0` (`E_ENVIO`). Pago incompleto: `E_PAGO` (RN-VEN-05). Stock físico insuficiente: `E_STOCK`. Descuento mayor que el subtotal o total negativo: `DATOS_INVALIDOS` (RF-VEN-03). Fija costos y `finalizado_en`.
-- `cancelado` (solo `recibido` o `confirmado`): libera la reserva. `devuelto` (solo `finalizado`): repone stock al costo de la finalización. En ambos, si hay cobros el estado no cambia por eso y queda con reembolso pendiente (RN-VEN-02, RN-PAG-06).
-- Salida: `{pedido_id, estado, total}`.
+- **Transiciones** (`pv_transicion_valida`, 0001): `recibido→confirmado`, `recibido→cancelado`, `confirmado→finalizado`, `confirmado→cancelado`, `finalizado→devuelto`. No existe ninguna otra.
+- `estado` fuera de la lista del JSON (incluidos `recibido` y vacío) → `DATOS_INVALIDOS`. Una transición que no está en la tabla, o repetir el estado actual → `E_ESTADO`.
+- **`motivo`** es obligatorio y no puede quedar vacío tras `btrim` en `cancelado` y `devuelto` (`DATOS_INVALIDOS`). En los demás destinos la op no lo escribe. En `cancelado` y `devuelto` se guarda en `motivo_estado`; `trg_pv_estado` lo copia a `eventos_estado` (RF-VEN-07) y lo deja en nulo.
+- `confirmado`: exige al menos un ítem (`DATOS_INVALIDOS`, RN-VEN-01). No falla por falta de stock; el aviso lo da la pantalla.
+- `finalizado`: la op comprueba, en este orden, `E_ENVIO` (`entrega_tipo = 'transportadora'` con `envio_costo ≤ 0`), `E_PAGO` (`Σ pagos` con `direccion = 'cobro'` menor que el total) y `E_STOCK` (por artículo, `Σ movimientos_inventario.cantidad` menor que `Σ items.cantidad`; es stock físico, no `disponible_para_prometer`). El trigger repite las tres y además el límite del descuento y del total (0015); la op no las duplica. La transición fija `costo_unitario` en los ítems y `finalizado_en`. En `recibido` y `confirmado` no hay reembolsos (RN-PAG-03), así que cobrado y cobrado neto coinciden.
+- `cancelado` (solo desde `recibido` o `confirmado`): libera la reserva; no mueve stock.
+- `devuelto` (solo desde `finalizado`): repone stock con el `costo_unitario` de los ítems, el de la finalización.
+- **Con cobros**, `cancelado` y `devuelto` **sí cambian el estado** y el pedido queda con reembolso pendiente (`v_por_reembolsar`; RN-VEN-02, RN-PAG-06); el dinero no se devuelve solo, se devuelve con `pago.reembolsar`.
+- Salida: `{pedido_id, estado, total}`, con el total posterior a la transición.
 
 `pedido_venta.editar_items` (requiere conexión)
 ```json
 { "pedido_id": "uuid",
-  "items": [ { "id","articulo_id","cantidad","descuento_pct","precio_unitario" } ],
-  "descuento_valor": 0 }
+  "items": [ { "id?": "uuid", "articulo_id": "uuid", "cantidad": 1, "descuento_pct?": 0, "precio_unitario?": 0 } ],
+  "descuento_valor?": 0 }
 ```
-- Estado `recibido` o `confirmado`; cualquier otro, `E_ESTADO` (RF-VEN-10, RN-VEN-03).
-- **Reemplaza** la lista completa: los ítems cuyo `id` no vuelve se borran, los que vuelven se actualizan y los que no traen `id` se crean. `items` no vacío (`DATOS_INVALIDOS`; un pedido `confirmado` no puede quedar sin ítems, RN-VEN-01). `cantidad > 0`, `descuento_pct` entre 0 y 100, artículo existente (`E_REF`), `id` que no es del pedido (`E_REF`).
-- **Precios del servidor**, igual que `crear`: `precio_lista = precio_para(artículo, cliente, cantidad)`; `precio_unitario = round(precio_lista·(1−descuento_pct/100), 2)`; `tasa_impuesto` del artículo; sin precio, `E_PRECIO`. El `precio_unitario` que mande el cliente solo sirve para la advertencia `PRECIO_CAMBIO`.
-- `descuento_valor` opcional (≥ 0 y sin pasar del subtotal, `DATOS_INVALIDOS`); si falta, no cambia. Un total que quede por debajo de lo ya cobrado lo rechaza `pv_totales` con `E_TOTAL`.
-- **Advertencias** `STOCK` y `PRECIO_CAMBIO` en `resultado.advertencias`, como en `crear`; no son error.
-- Salida: `{pedido_id, subtotal, impuestos, total, item_ids, advertencias}`.
+- Estado `recibido` o `confirmado`; cualquier otro, `E_ESTADO` (RF-VEN-10; `trg_pvi_guard`). Cuándo es válido el estado se evalúa antes que los campos.
+- **Reemplaza la lista completa.** Un ítem de la lista con `id` de este pedido se actualiza; sin `id`, o con un `id` que no existe en ningún pedido, se crea (con ese `id`, como en `crear`); los ítems del pedido que no vuelven se borran (borrado físico). El `id` de un ítem de **otro** pedido da `E_REF`; un `id` repetido en la lista o un `articulo_id` repetido dan `DATOS_INVALIDOS`.
+- `items` no vacío (`DATOS_INVALIDOS`; un `confirmado` no puede quedar sin ítems, RN-VEN-01); `cantidad > 0`; `descuento_pct` entre 0 y 100, por defecto 0; artículo existente y no borrado (`E_REF`).
+- **Precios.** Un ítem con `id` de este pedido que mantiene `articulo_id` y `cantidad` conserva `precio_lista` y `tasa_impuesto`; uno nuevo, o que cambia de artículo o de cantidad, usa `precio_para(artículo, cliente, cantidad)` y la tasa del artículo, y sin precio en ninguna lista da `E_PRECIO`. En todos, `precio_unitario = round(precio_lista·(1−descuento_pct/100), 2)`. El `precio_unitario` que mande el cliente solo sirve para la advertencia `PRECIO_CAMBIO`.
+- **Descuento y totales, sobre el resultado final.** La op calcula antes de escribir los ítems resultantes y valida: el `descuento_valor` efectivo (el enviado o, si falta, el guardado) no supera el subtotal resultante (`DATOS_INVALIDOS`, RF-VEN-03), y el total resultante no queda por debajo del cobrado neto (`E_TOTAL`). Después escribe en el orden **insertar, actualizar, borrar**, para que ningún paso intermedio baje el total por debajo de lo cobrado.
+- **Límite.** Un pedido ya pagado por completo no baja de total; el reembolso solo existe en `cancelado` y `devuelto` (RN-PAG-03). La pantalla muestra el `E_TOTAL`.
+- **Advertencias** (no son error) en `resultado.advertencias`: `{codigo:'PRECIO_CAMBIO', item, articulo_id, campo:'precio_unitario', precio_enviado, precio_actual}` solo en ítems nuevos o cambiados y con diferencia mayor que $0,01 frente al calculado; `{codigo:'STOCK', articulo_id, faltante}` si `v_stock.faltante > 0` para un artículo tocado. Es una sola regla para `recibido` y `confirmado`; en `recibido` solo ve la falta que ya existe, porque ese pedido no reserva.
+- Salida: `{pedido_id, subtotal, impuestos, total, item_ids, advertencias}`; `item_ids` son todos los ítems resultantes, en el orden de `items`.
 
 `pedido_venta.editar_envio` (requiere conexión)
 ```json
-{ "pedido_id": "uuid", "transportadora": "texto", "guia": "texto", "envio_costo": 0, "envio_cobrado": 0, "entrega_tipo": "…" }
+{ "pedido_id": "uuid",
+  "transportadora?": "texto | null",
+  "guia?": "texto | null",
+  "entrega_tipo?": "transportadora | propia | recoge",
+  "envio_costo?": 0,
+  "envio_cobrado?": 0 }
 ```
-- Todos los campos son opcionales salvo `pedido_id`; solo se cambian los que vienen (`null` borra `transportadora` y `guia`).
-- **Estados.** `recibido`, `confirmado`: todos los campos. `finalizado`: solo `transportadora` y `guia` (se completan después, RF-VEN-05); `envio_costo`, `envio_cobrado` y `entrega_tipo` los bloquea `pv_candado` (RN-VEN-03) y la op responde `E_ESTADO`. `cancelado` y `devuelto`: `E_ESTADO`.
-- `envio_costo` y `envio_cobrado` ≥ 0 (`DATOS_INVALIDOS`); `entrega_tipo` fuera de la lista, `DATOS_INVALIDOS`. Con `propia` o `recoge` el costo y el cobro normalmente son 0 (RN-VEN-04, solo informativo).
-- Salida: `{pedido_id, transportadora, guia, envio_costo, envio_cobrado, entrega_tipo, total}`.
+- Solo se cambian las claves que **vienen** (la presencia de la clave decide, no su valor). Sin ninguna clave editable, `DATOS_INVALIDOS`.
+- **Estado (`E_ESTADO`), evaluado antes que los valores y por presencia de la clave:**
+  - `recibido` y `confirmado`: todas las claves.
+  - `finalizado`: solo `transportadora` y `guia` (se completan después, RF-VEN-05). Mandar `entrega_tipo`, `envio_costo` o `envio_cobrado`, aunque el valor sea igual al guardado, da `E_ESTADO`. Es regla de la op: `pv_candado` (0011) solo cubre `envio_costo` y `envio_cobrado`, no `entrega_tipo`.
+  - `cancelado` y `devuelto`: ninguna clave (`E_ESTADO`).
+- `transportadora` y `guia`: `null` o texto vacío borran el valor. En `envio_costo`, `envio_cobrado` y `entrega_tipo`, `null` da `DATOS_INVALIDOS`; `envio_costo` y `envio_cobrado` son números ≥ 0 (`DATOS_INVALIDOS`); `entrega_tipo` fuera de la lista, `DATOS_INVALIDOS`. La op no valida el costo según `entrega_tipo` (RN-VEN-04 es informativa), ni limpia `transportadora` y `guia` al cambiar `entrega_tipo`.
+- Bajar `envio_cobrado` hasta dejar el total por debajo del cobrado neto da `E_TOTAL` (0017).
+- Salida: `{pedido_id, transportadora, guia, entrega_tipo, envio_costo, envio_cobrado, total}`.
+
+**Cliente y pruebas (T-M1-20).** Archivos: crear `supabase/migrations/0019_ops_pedido_venta.sql` (las tres funciones y sus filas en `tipos_op`; la lógica de precios de `editar_items` repite la de 0010, deuda consciente como 0018, y **no** se toca `op_pedido_venta_crear`); crear `tests/db/op_pedido_venta_posterior.test.mjs` (carga las migraciones de `op_orden_compra_posterior.test.mjs` más 0010 y 0019; usa `pedido_venta.crear` como fixture y inserta los cobros por SQL, porque `pago.cobrar` no existe hasta T-M4-06); crear `tests/integration/op_pedido_venta_posterior.test.mjs` (dos conexiones: `cambiar_estado` concurrente sobre el mismo pedido); modificar `apps/web/src/infra/sync/tiposOp.ts` (tres entradas con `admiteOffline: false` y su esquema Zod, y el comentario de cabecera), `apps/web/src/ui/pendientes/resumen.ts` (`resumirOp` de los tres tipos) y la prueba de `tiposOpPosteriores`; actualizar la fila 0019 de §4.2 y `TASKS.md`. No cambian `sync_pull` ni las vistas, y el servidor simulado es genérico. Casos mínimos: uno feliz y uno por cada código de cada op; cobro parcial con cambio del ítem A por el B (sin `E_TOTAL` intermedio); `entrega_tipo` en un `finalizado`; los triggers forzados una vez, para confirmar que la op responde antes con su código.
 
 `orden_compra.registrar`
 ```json
