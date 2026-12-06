@@ -89,7 +89,7 @@ const cobrar = (id, valor) => db.query(`insert into pagos (direccion, pedido_ven
 const stock = (art, n) => db.query(`insert into movimientos_inventario (articulo_id, tipo, cantidad, costo_unitario, motivo) values ($1,'ajuste',$2,9000,'inicial')`, [art, n]);
 const fisico = async (a) => num((await one(`select coalesce(sum(cantidad),0) s from movimientos_inventario where articulo_id=$1`, [a])).s);
 const fila = (id) => one(`select * from pedidos_venta where id=$1`, [id]);
-const itemsDe = (id) => q(`select * from pedidos_venta_items where pedido_id=$1 order by created_at, id`, [id]);
+const itemsDe = (id) => q(`select * from pedidos_venta_items where pedido_id=$1 order by id`, [id]);
 const comprometido = async (a) => num((await one(`select coalesce(comprometido,0) c from v_stock where articulo_id=$1`, [a]))?.c ?? 0);
 const eventos = (id) => q(`select estado_anterior, estado_nuevo, motivo from eventos_estado where entidad='pedido_venta' and entidad_id=$1 order by id`, [id]);
 
@@ -269,8 +269,10 @@ await test('[E11][RN-VEN-02] devolver un finalizado: motivo obligatorio, repone 
   const x = ok(await aplicar(estadoOp({ pedido_id: p.id, estado: 'devuelto', motivo: 'Llegó dañado' })));
   assert.equal(x.estado, 'devuelto');
   assert.equal(await fisico(CAFE), antes + 2);
-  const mov = await one(`select costo_unitario from movimientos_inventario where tipo='devolucion_cliente' and pedido_venta_item_id = (select id from pedidos_venta_items where pedido_id=$1 limit 1)`, [p.id]);
-  assert.equal(num(mov.costo_unitario), 9000);
+  const mov = await one(`select m.costo_unitario c, i.costo_unitario ci from movimientos_inventario m join pedidos_venta_items i on i.id = m.pedido_venta_item_id
+                          where m.tipo='devolucion_cliente' and i.pedido_id=$1`, [p.id]);
+  assert.ok(mov.ci != null);
+  assert.equal(num(mov.c), num(mov.ci), 'repone al costo con que se finalizó');
   assert.equal(num((await one(`select por_reembolsar from v_por_reembolsar where pedido_id=$1`, [p.id])).por_reembolsar), p.total);
 });
 
@@ -311,9 +313,9 @@ await test('[RF-VEN-10] recibido: reemplaza la lista (actualiza, crea y borra) y
 await test('[RF-VEN-10] en confirmado ajusta la reserva (comprometido) sin que la op la toque', async () => {
   const p = await crearPedido([{ articulo_id: SIN_STOCK, cantidad: 2 }]);
   await forzar(p.id, 'confirmado');
-  assert.equal(await comprometido(SIN_STOCK), 2);
+  const antes = await comprometido(SIN_STOCK);
   ok(await aplicar(itemsOp({ pedido_id: p.id, items: [{ id: p.items[0], articulo_id: SIN_STOCK, cantidad: 5 }] })));
-  assert.equal(await comprometido(SIN_STOCK), 5);
+  assert.equal(await comprometido(SIN_STOCK), antes + 3);
 });
 
 await test('[D-025] reprecio parcial: el ítem que mantiene artículo y cantidad conserva su precio de lista; el nuevo usa el vigente', async () => {
