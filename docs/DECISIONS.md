@@ -531,9 +531,9 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 ## D-024 · Lista de pedidos de venta (T-M4-04, CAM-57) — 2026-12-02
 
 - **Sin cambios** en SPEC, PLAN ni servidor. Lista **local** sobre Dexie (`pedidos_venta` con ítems y pagos embebidos): funciona sin conexión y el pedido que crea T-M4-02 aparece al instante (D-022).
-- **Alcance de los datos:** el pull solo trae abiertos (`recibido`, `confirmado`) y finalizados de los últimos 90 días (PLAN §5); la pantalla lo dice. Lo más viejo se consulta cuando haya vista bajo demanda; no es de esta tarea.
+- **Alcance de los datos:** la lista muestra lo que hay guardado en el teléfono (abiertos y finalizados recientes, PLAN §5); la pantalla lo dice sin prometer una ventana exacta de días. Los pedidos con `deleted_at` no salen. Lo más viejo se consulta cuando haya vista bajo demanda; no es de esta tarea.
 - **Vistas** = atajos sobre el filtro de estado, con contador: **Todos**, **Por confirmar** (`recibido`) y **Esperando pago** (`confirmado`, con el saldo por cobrar). Filtros: estado, origen, búsqueda por cliente (nombre, teléfono o documento, sin tildes) y rango de fechas por día de Bogotá. Orden: la más reciente primero; sin fecha, al final.
 - **Fila:** cliente, total, estado, fecha y origen; el saldo (`total − cobrado neto`, RN-PAG-01) solo en pedidos `confirmado`. Un cliente borrado conserva su nombre (históricos, D-021).
 - **Detalle:** cada fila enlaza a `/ventas/:id`, que hasta T-M4-05a (CAM-58) muestra «llega pronto» con «Volver» a `/ventas`.
-- **Robustez:** una fila local incompleta (sin ítems, pagos, total o fecha) nunca tira abajo la lista.
+- **Robustez:** una fila local incompleta (sin ítems, pagos, total o fecha) nunca tira abajo la lista; `total` y `valor` de pagos solo cuentan si son números de verdad. Si los clientes no se pueden leer, la pantalla lo avisa y la búsqueda por cliente se desactiva; «Desde» posterior a «Hasta» también se avisa.
 

@@ -41,6 +41,22 @@ export const ETIQUETA_ESTADO_VENTA: Record<string, { texto: string; tono: 'neutr
 
 const texto = (v: unknown) => (typeof v === 'string' ? v : '')
 
+/** Número de verdad o null: `''`, `null`, `true` o `[]` no valen 0 ni 1 por accidente. */
+function numero(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
+  return null
+}
+
+/** Un pedido borrado (deleted_at) no sale en la lista ni en los contadores. */
+const vivo = (p: Fila) => !p['deleted_at']
+
+/** «Desde» posterior a «Hasta»: ningún día cumple; la pantalla lo avisa. */
+export const rangoInvertido = (f: FiltrosVentas) => Boolean(f.desde && f.hasta && f.desde > f.hasta)
+
 /** Milisegundos de la fecha del pedido, o null si no trae una válida. */
 function tiempo(p: Fila): number | null {
   const t = Date.parse(texto(p['fecha']))
@@ -60,18 +76,19 @@ function pagosDe(p: Fila): PagoPedido[] {
   return crudos.flatMap((x) => {
     if (!x || typeof x !== 'object') return []
     const { direccion, valor } = x as { direccion?: unknown; valor?: unknown }
-    return (direccion === 'cobro' || direccion === 'reembolso') && Number.isFinite(Number(valor)) ? [{ direccion, valor: Number(valor) } as PagoPedido] : []
+    const n = numero(valor)
+    return (direccion === 'cobro' || direccion === 'reembolso') && n !== null ? [{ direccion, valor: n } as PagoPedido] : []
   })
 }
 
-const totalDe = (p: Fila) => (Number.isFinite(Number(p['total'])) && p['total'] !== null && p['total'] !== '' ? Number(p['total']) : 0)
+const totalDe = (p: Fila) => numero(p['total']) ?? 0
 
 /** Pedidos filtrados y ordenados: el más reciente primero; los que no traen fecha válida, al final y en su orden. */
 export function filtrarPedidos(pedidos: readonly Fila[], clientes: readonly Fila[], f: FiltrosVentas): Fila[] {
   const q = f.texto.trim()
   // Un cliente borrado sigue sirviendo para buscar sus pedidos (históricos).
   const ids = q ? new Set(clientes.filter((c) => coincideTercero(c as Tercero, q)).map((c) => String(c['id']))) : null
-  const salida = pedidos.filter((p) => {
+  const salida = pedidos.filter(vivo).filter((p) => {
     if (f.estado && p['estado'] !== f.estado) return false
     if (f.origen && p['origen'] !== f.origen) return false
     if (ids && !ids.has(texto(p['cliente_id']))) return false
@@ -94,7 +111,8 @@ export function filtrarPedidos(pedidos: readonly Fila[], clientes: readonly Fila
 }
 
 /** Contadores de las vistas, sobre todos los pedidos locales (no cambian con los demás filtros). */
-export function contarVistas(pedidos: readonly Fila[]): { todos: number; recibido: number; confirmado: number } {
+export function contarVistas(todos: readonly Fila[]): { todos: number; recibido: number; confirmado: number } {
+  const pedidos = todos.filter(vivo)
   return {
     todos: pedidos.length,
     recibido: pedidos.filter((p) => p['estado'] === 'recibido').length,

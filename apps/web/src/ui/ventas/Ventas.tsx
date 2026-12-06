@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ETIQUETA_ESTADO_VENTA, FILTROS_VACIOS, contarVistas, filaVenta, filtrarPedidos, usePedidos, type FiltrosVentas } from '../../application/ventas/lista'
+import { ETIQUETA_ESTADO_VENTA, FILTROS_VACIOS, contarVistas, filaVenta, filtrarPedidos, rangoInvertido, usePedidos, type FiltrosVentas } from '../../application/ventas/lista'
 import { useTerceros } from '../../application/terceros/terceros'
 import type { Fila } from '../../infra/db/db'
 import { Aviso } from '../componentes/Aviso'
@@ -31,17 +31,22 @@ export function Ventas() {
   const poner = <K extends keyof FiltrosVentas>(k: K, v: FiltrosVentas[K]) => setF((x) => ({ ...x, [k]: v }))
   const clientes = terceros.fase === 'listo' ? terceros.terceros : SIN_FILAS
   // Todos los clientes, borrados incluidos: sus pedidos conservan el nombre. `null` mientras no se leen.
-  const nombres = useMemo(() => (terceros.fase === 'listo' ? new Map(terceros.terceros.map((t) => [t.id, String(t['nombre'] ?? '')])) : null), [terceros])
+  // Si no se pudieron leer, el mapa va vacío (no se queda «…» para siempre) y la pantalla lo avisa.
+  const nombres = useMemo(() => (terceros.fase === 'listo' ? new Map(terceros.terceros.map((t) => [t.id, String(t['nombre'] ?? '')])) : terceros.fase === 'error' ? new Map<string, string>() : null), [terceros])
   const pedidos = carga.fase === 'listo' ? carga.pedidos : SIN_FILAS
-  const visibles = useMemo(() => filtrarPedidos(pedidos, clientes, f), [pedidos, clientes, f])
+  // La búsqueda por cliente espera a que los clientes estén leídos: sin ellos no hay «Sin resultados» falso.
+  const filtros = useMemo(() => (terceros.fase === 'listo' ? f : { ...f, texto: '' }), [terceros.fase, f])
+  const visibles = useMemo(() => filtrarPedidos(pedidos, clientes, filtros), [pedidos, clientes, filtros])
+  const invertido = rangoInvertido(f)
   const cuentas = useMemo(() => contarVistas(pedidos), [pedidos])
 
   return (
     <Pagina titulo="Ventas" volverA="/">
       <BotonEnlace to="/ventas/nuevo">Nuevo pedido</BotonEnlace>
-      <p className="text-pequeno text-texto-secundario">Pedidos abiertos y finalizados de los últimos 90 días.</p>
+      <p className="text-pequeno text-texto-secundario">Pedidos guardados en este teléfono: abiertos y finalizados recientes.</p>
       {carga.fase === 'cargando' && <p role="status">Cargando…</p>}
       {carga.fase === 'error' && <Aviso tono="error">No se pudieron leer los pedidos guardados en este teléfono.</Aviso>}
+      {terceros.fase === 'error' && <Aviso tono="error">No se pudieron leer los clientes: la búsqueda por cliente no está disponible.</Aviso>}
       {carga.fase === 'listo' && (
         <>
           <Segmentos
@@ -80,7 +85,7 @@ export function Ventas() {
           {pedidos.length === 0 && <Aviso>Aún no hay pedidos. Crea el primero con «Nuevo pedido».</Aviso>}
           {pedidos.length > 0 && visibles.length === 0 && (
             <>
-              <Aviso>Sin resultados para esos filtros.</Aviso>
+              <Aviso>{invertido ? '«Desde» es posterior a «Hasta»: ningún día cumple.' : 'Sin resultados para esos filtros.'}</Aviso>
               <Boton variante="secundario" onClick={() => setF(FILTROS_VACIOS)}>
                 Limpiar filtros
               </Boton>
