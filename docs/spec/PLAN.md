@@ -192,7 +192,7 @@ Reglas comunes:
 - `confirmado`: exige al menos un ítem (`DATOS_INVALIDOS`, RN-VEN-01). Reserva sin mover stock físico.
 - `finalizado`: `entrega_tipo` y `envio_costo` son opcionales y, si vienen, se guardan antes de la transición (si no, valen los del pedido). Con `transportadora`, `envio_costo > 0` (`E_ENVIO`). Pago incompleto: `E_PAGO` (RN-VEN-05). Stock físico insuficiente: `E_STOCK`. Descuento mayor que el subtotal o total negativo: `DATOS_INVALIDOS` (RF-VEN-03). Fija costos y `finalizado_en`.
 - `cancelado` (solo `recibido` o `confirmado`): libera la reserva. `devuelto` (solo `finalizado`): repone stock al costo de la finalización. En ambos, si hay cobros el estado no cambia por eso y queda con reembolso pendiente (RN-VEN-02, RN-PAG-06).
-- Salida: `{pedido_id, estado, total, comprometido_liberado?}`; basta `{pedido_id, estado}` si el resto no se necesita.
+- Salida: `{pedido_id, estado, total}`.
 
 `pedido_venta.editar_items` (requiere conexión)
 ```json
