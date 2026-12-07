@@ -75,7 +75,7 @@ const opc = (t: string) => (t.trim() ? t.trim() : undefined)
 const pesos = (t: string) => (t.trim() === '' ? 0 : parseValor(t))
 
 /** Descuento del ítem en %, 0 si está vacío; null si no es un número entre 0 y 100. */
-function parseDescuento(t: string): number | null {
+export function parseDescuento(t: string): number | null {
   if (t.trim() === '') return 0
   const v = t.trim().replace(',', '.')
   if (!/^\d+(\.\d{1,2})?$/.test(v)) return null
