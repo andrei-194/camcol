@@ -37,6 +37,7 @@ beforeEach(async () => {
   await db.articulos.bulkPut([
     { id: 'a1', producto_id: 'pr1', nombre: 'Café Villa Luz 250 g', unidad_inventario: 'und', activo: true, tasa_impuesto: 0 },
     { id: 'a2', producto_id: 'pr1', nombre: 'Panela en bloque', unidad_inventario: 'und', activo: true, tasa_impuesto: 0 },
+    { id: 'a3', producto_id: 'pr1', nombre: 'Artículo retirado', unidad_inventario: 'und', activo: false, tasa_impuesto: 0 },
   ])
   await db.terceros.put({ id: 'c1', nombre: 'Cafetería La Plaza', roles: ['cliente'], es_cliente: true })
   await db.pedidos_venta.put(pedido())
@@ -287,5 +288,99 @@ describe('[RF-VEN-10] editar ítems', () => {
     fireEvent.click(boton('Guardar ítems'))
     expect(await screen.findByText(/por debajo de lo ya cobrado/i)).toBeInTheDocument()
     await waitFor(async () => expect(((await db.pedidos_venta.get('p1'))?.['items'] as Array<Record<string, unknown>>)[0]?.['cantidad']).toBe(2))
+  })
+})
+
+describe('[egm-lite] hallazgos de la revisión', () => {
+  it('[1] reintentar tras perder la respuesta usa el mismo op_id: el servidor contesta ya_aplicada y el pedido queda confirmado', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', estado: 'confirmado', total: 33000 } })
+    srv.perderRespuesta = true
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    fireEvent.click(boton('Confirmar pedido'))
+    expect(await screen.findByText('Pedido confirmado.')).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(2)
+    expect(enviadas()[1]!.op_id).toBe(enviadas()[0]!.op_id)
+    expect(await estadoLocal()).toBe('confirmado')
+  })
+
+  it('[2] E_ESTADO y E_REF piden un pull para que la pantalla se ponga al día', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'error', error: { codigo: 'E_ESTADO', mensaje: 'E_ESTADO: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    await screen.findByText(/ya cambió de estado/i)
+    expect(refrescar).toHaveBeenCalled()
+  })
+
+  it('[3] si llega un cambio del otro socio con el panel de envío abierto, guardar no lo pisa', async () => {
+    srv.manejadores['pedido_venta.editar_envio'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', transportadora: 'Envía', guia: 'G-9', entrega_tipo: 'transportadora', envio_costo: 8000, envio_cobrado: 5000, total: 33000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar envío' }))
+    await db.pedidos_venta.put(pedido({ guia: 'G-9' }))      // llega por pull con el panel abierto
+    await screen.findByText(/Guía: G-9/)
+    escribir('Transportadora', 'Envía')
+    fireEvent.click(boton('Guardar envío'))
+    await screen.findByText('Envío guardado.')
+    expect(enviadas()[0]!.datos).toEqual({ pedido_id: 'p1', transportadora: 'Envía' })
+  })
+
+  it('[5] «Agregar artículo» no ofrece los artículos inactivos', async () => {
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar ítems' }))
+    const agregar = screen.getByLabelText('Agregar artículo')
+    expect(within(agregar).getByRole('option', { name: 'Panela en bloque' })).toBeInTheDocument()
+    expect(within(agregar).queryByRole('option', { name: 'Artículo retirado' })).toBeNull()
+  })
+
+  it('[6] el error de una acción directa no se cuela en el panel que esté abierto', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'error', error: { codigo: 'E_ESTADO', mensaje: 'E_ESTADO: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar envío' }))
+    fireEvent.click(boton('Confirmar pedido'))
+    const aviso = await screen.findByText(/ya cambió de estado/i)
+    expect(within(screen.getByRole('form', { name: 'Envío' })).queryByText(/ya cambió de estado/i)).toBeNull()
+    expect(aviso).toBeInTheDocument()
+  })
+
+  it('[7] sin respuesta del servidor (red caída) avisa y no cambia el pedido', async () => {
+    srv.caido = true
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    expect(await estadoLocal()).toBe('recibido')
+    expect(await db.outbox.count()).toBe(0)
+  })
+
+  it('[7] devolver: un rechazo del servidor sale dentro del panel de devolución', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'finalizado' }))
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'error', error: { codigo: 'E_ESTADO', mensaje: 'E_ESTADO: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar devolución' }))
+    escribir('Motivo de la devolución', 'Dañado')
+    fireEvent.click(boton('Confirmar devolución'))
+    const panel = await screen.findByRole('form', { name: 'Devolución' })
+    expect(await within(panel).findByText(/ya cambió de estado/i)).toBeInTheDocument()
+  })
+
+  it('[7][RN-VEN-03] completar la guía de un finalizado envía solo transportadora y guía', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'finalizado' }))
+    srv.manejadores['pedido_venta.editar_envio'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', transportadora: 'Servientrega', guia: 'F-1', entrega_tipo: 'transportadora', envio_costo: 8000, envio_cobrado: 5000, total: 33000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Completar guía' }))
+    escribir('Número de guía', 'F-1')
+    fireEvent.click(boton('Guardar envío'))
+    await screen.findByText('Envío guardado.')
+    expect(enviadas()[0]!.datos).toEqual({ pedido_id: 'p1', guia: 'F-1' })
+  })
+
+  it('[7] el descuento de un ítem viaja como número', async () => {
+    srv.manejadores['pedido_venta.editar_items'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', subtotal: 25200, impuestos: 0, total: 30200, item_ids: ['i1'], advertencias: [] } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar ítems' }))
+    escribir(/Descuento % de Café Villa Luz 250 g/, '10')
+    fireEvent.click(boton('Guardar ítems'))
+    await screen.findByText(/Ítems guardados/)
+    expect((enviadas()[0]!.datos as { items: Array<Record<string, unknown>> }).items[0]).toMatchObject({ id: 'i1', descuento_pct: 10 })
   })
 })

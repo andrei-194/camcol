@@ -124,6 +124,10 @@ describe('envío [RF-VEN-05][RN-VEN-04]', () => {
     expect(armarEdicionEnvio(v(), { ...f, guia: ' G-123 ' }, 'todo')).toEqual({ pedido_id: 'p1', guia: 'G-123' })
     expect(armarEdicionEnvio(v(), { ...f, envioCosto: '9.500', entregaTipo: 'propia' }, 'todo')).toEqual({ pedido_id: 'p1', envio_costo: 9500, entrega_tipo: 'propia' })
   })
+  it('[egm-lite] un valor guardado con espacios sobrantes no cuenta como cambio', () => {
+    const v = construirVistaPedido(pedido({ transportadora: 'Servientrega ' }))
+    expect(armarEdicionEnvio(v, formEnvioDe(v), 'todo')).toBeNull()
+  })
   it('borrar transportadora o guía manda null', () => {
     const f = formEnvioDe(construirVistaPedido(pedido({ guia: 'G-1' })))
     expect(armarEdicionEnvio(construirVistaPedido(pedido({ guia: 'G-1' })), { ...f, guia: '', transportadora: '' }, 'todo')).toEqual({ pedido_id: 'p1', transportadora: null, guia: null })
@@ -192,6 +196,13 @@ describe('mensajeErrorOp: códigos del servidor en lenguaje claro', () => {
     ['E_REF', /no existe|no está/i],
   ])('%s', (codigo, patron) => {
     expect(mensajeErrorOp(codigo, 'texto del servidor')).toMatch(patron)
+  })
+  it('[egm-lite] DATOS_INVALIDOS del descuento se explica y ningún mensaje trae el prefijo del código', () => {
+    const m = mensajeErrorOp('DATOS_INVALIDOS', 'DATOS_INVALIDOS: el descuento (5000) supera el subtotal (3000)')
+    expect(m).toMatch(/descuento/i)
+    expect(m).toMatch(/subtotal/i)
+    expect(m).not.toMatch(/DATOS_INVALIDOS/)
+    expect(mensajeErrorOp('DATOS_INVALIDOS', 'DATOS_INVALIDOS: la cantidad del item 0 debe ser mayor que cero')).toBe('la cantidad del item 0 debe ser mayor que cero')
   })
   it('un código desconocido muestra el mensaje del servidor; sin mensaje, uno genérico', () => {
     expect(mensajeErrorOp('RARO', 'algo pasó')).toBe('algo pasó')
