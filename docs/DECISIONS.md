@@ -564,3 +564,10 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Cancelar y devolver (RNF-UX-03):** piden motivo y un botón de confirmación aparte; con cobros avisan que el dinero no se devuelve solo y queda por reembolsar (RN-PAG-06). Confirmar un pedido es reversible (se puede cancelar), así que no pide confirmación extra.
 - **Revisión:** ver la línea siguiente.
 - **Revisión `egm-lite` de la implementación (2026-12-07):** 11 hallazgos, 8 corregidos con TDD y 3 contestados (`docs/revisiones/tareas/CAM-58-egm-lite.md`). Los de más peso: el reintento reutiliza el `op_id` del intento; el panel de envío arma su diff contra el pedido que vio al abrirse; `E_ESTADO`/`E_REF` refrescan la pantalla.
+
+## D-027 · Op `pago.cobrar` en el servidor (T-M1-21, CAM-116) — 2026-12-07
+
+- **Hallazgo:** al empezar T-M4-06 (CAM-59) se vio que el servidor no tiene ninguna op para registrar un cobro: solo `pago.reembolsar` (0017). Los cobros se insertaban por SQL en las pruebas. Es el mismo caso de D-025 (la spec decía «cobros» sin la op que los escribe) y, como allá, la regla 4 (una sola ruta de escritura) obliga a hacerla antes de la pantalla.
+- **Decisión (valor por defecto, a revisar por el socio):** migración `0020` con `pago.cobrar`, modelada sobre `pago.reembolsar`: solo con conexión (D-009), pedido en `recibido` o `confirmado`, valor entero > 0, medio válido, `E_SOBREPAGO` si el cobrado neto pasa del total, sin cambiar estado ni stock. Contrato en PLAN §4.3.
+- **Fuera de alcance:** «cobrar y finalizar» en una sola llamada (la pantalla envía las dos ops en orden; si el cobro se aplica y la finalización falla, el pedido queda confirmado con el cobro, que es un estado válido); foto del comprobante (`soporte_path`), que no está en el MVP de cobros.
+- **Orden:** T-M1-21 (CAM-116) → T-M4-06 (CAM-59) → T-M4-05b (CAM-114).

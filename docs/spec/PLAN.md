@@ -115,6 +115,7 @@ Todas solo hacia adelante. Los nombres de los CHECK de 0001 son anónimos.
 | `0017_reembolsos` | Reembolsos y control de sobrepago (T-M1-18, CAM-97) | Hecha |
 | `0018_ops_orden_compra` | Ops `orden_compra.recibir`, `orden_compra.pagar` y `orden_compra.cancelar` (T-M1-19, CAM-112) | Hecha |
 | `0019_ops_pedido_venta` | Ops `pedido_venta.cambiar_estado`, `pedido_venta.editar_items` y `pedido_venta.editar_envio` (T-M1-20, CAM-115) | Hecha |
+| `0020_op_pago_cobrar` | Op `pago.cobrar` (T-M1-21, CAM-116) | A implementar |
 
 Endurecimiento vigente (0004 y 0014): `set search_path` fijo en todas las funciones (`detectar_duplicados_tercero` usa `public, extensions` porque `pg_trgm` vive en `extensions`); ninguna función ejecutable por `anon`, sin excepciones; `REVOKE` de tablas a `anon`.
 
@@ -317,6 +318,25 @@ Pruebas:
 `adjunto.vincular` → `{ id?, entidad:'pago'|'gasto'|'recepcion'|'orden_compra'|'tercero', entidad_id, path, mime? }`
 
 Salida: `{id, entidad, entidad_id, path}`. La entidad debe existir y no estar borrada → `E_REF`; `entidad` desconocida, `entidad_id` o `path` ausentes → `DATOS_INVALIDOS`. El archivo ya está en Storage (`soportes`); la op solo lo vincula, y no valida que el objeto exista en el bucket. Un fallo de subida no invalida el registro principal (RF-SYN-09).
+
+`pago.cobrar` · **A implementar en `0020_op_pago_cobrar.sql` (T-M1-21, CAM-116, D-027).** Solo con conexión (D-009): la PWA no lo encola. Registra un cobro a un cliente (SPEC RF-PAG-01, RF-PAG-05, RN-PAG-01/02). Hasta ahora los cobros solo se insertaban por SQL en las pruebas.
+```json
+{ "id?":"uuid", "pedido_id":"uuid", "valor":40000, "medio":"efectivo|nequi|daviplata|transferencia|tarjeta|otro",
+  "fecha?":"2026-11-18", "referencia?":"…", "pagado_por?":"uuid de socio" }
+```
+Firma: `op_pago_cobrar(p jsonb) returns jsonb`, `SECURITY INVOKER`, `search_path` fijo; fila en `tipos_op`; la cubre el `REVOKE` por defecto de 0014. Misma forma y mismas validaciones comunes que `op_pago_reembolsar` (valor, medio, fecha, `pagado_por`), sin `motivo`.
+
+El servidor bloquea el pedido (`for update`), calcula `cobrado_neto = Σ cobros − Σ reembolsos` e inserta **una fila en `pagos`** con `direccion = 'cobro'`. No cambia el estado del pedido ni toca `movimientos_inventario`.
+
+| Regla | Error |
+|---|---|
+| `valor` numérico, > 0 y entero; `medio` válido; formato o tipo inválido | `DATOS_INVALIDOS` |
+| `fecha` (fecha sin hora, por defecto hoy en `America/Bogota`; hasta mañana), guardada como en `pago.reembolsar` | `E_FECHA` |
+| Pedido inexistente o borrado; `pagado_por` que no es socio | `E_REF` |
+| Estado distinto de `recibido` o `confirmado` (RN-PAG-02; `finalizado` y `devuelto` ya los frena `pagos_candado`, `cancelado` `pagos_sobrepago`) | `E_ESTADO` |
+| `cobrado_neto + valor` > `total` del pedido; no se inserta nada | `E_SOBREPAGO` |
+
+Salida: `{pago_id, pedido_id, valor, cobrado_neto, saldo}` (`saldo = total − cobrado_neto` ya con este cobro). Idempotencia por `op_id` en `sync_ops` (`ya_aplicada` con el mismo resultado); `pagos.op_id` queda nulo. Los triggers de 0011 y 0017 son la red de seguridad; la op comprueba antes para dar un código estable. **Fuera de alcance:** «Registrar cobro y finalizar» en una sola llamada (la pantalla de T-M4-05b envía `pago.cobrar` y luego `pedido_venta.cambiar_estado`); soporte fotográfico del comprobante (`soporte_path`). **Cliente y pruebas:** crear `supabase/migrations/0020_op_pago_cobrar.sql`, `tests/db/op_pago_cobrar.test.mjs` (un caso feliz y uno por código, cobro parcial y saldo 0, y los triggers una vez), un caso de concurrencia en `tests/integration/` (dos cobros sobre el último saldo) y uno en `ops_extremo_a_extremo.test.mjs`; `tiposOp.ts` (`pago.cobrar`, `admiteOffline: false`), `resumen.ts` y su prueba; fila 0020 de §4.2 y `TASKS.md`. No cambian `sync_pull` ni las vistas.
 
 `pago.reembolsar` · **Implementada en `0017_reembolsos.sql` (T-M1-18, spec T-M1-17, CAM-97).** Solo con conexión (D-009): la PWA no lo encola. Devuelve al cliente dinero ya cobrado de un PV `cancelado` o `devuelto` (SPEC RF-PAG-04..06, RN-PAG-02..07). Lo que sigue es el contrato que 0017 cumple.
 ```json
