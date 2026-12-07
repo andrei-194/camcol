@@ -20,7 +20,7 @@ import {
   validarMotivoPedido,
 } from './detalle'
 
-const pedido = (extra: Fila = {}): Fila => ({
+const pedido = (extra: Record<string, unknown> = {}): Fila => ({
   id: 'p1',
   cliente_id: 'c1',
   estado: 'recibido',

@@ -144,8 +144,8 @@ export function armarCambioEstado(pedidoId: string, estado: DatosCambioEstado['e
   return estado === 'cancelado' || estado === 'devuelto' ? { ...base, motivo: motivo.trim() } : base
 }
 
-export function pedidoTrasEstado(actual: Fila, r: { estado?: unknown; total?: unknown }): Fila {
-  return { ...actual, estado: texto(r.estado) || actual['estado'], total: numero(r.total) ?? actual['total'], motivo_estado: null }
+export function pedidoTrasEstado(actual: Fila, r: Record<string, unknown>): Fila {
+  return { ...actual, estado: texto(r['estado']) || actual['estado'], total: numero(r['total']) ?? actual['total'], motivo_estado: null }
 }
 
 // ---------------------------------------------------------------- envío
@@ -198,7 +198,7 @@ export function armarEdicionEnvio(v: VistaPedido, f: FormEnvio, alcance: 'todo' 
   return Object.keys(d).length > 1 ? d : null
 }
 
-export function pedidoTrasEnvio(actual: Fila, r: Fila): Fila {
+export function pedidoTrasEnvio(actual: Fila, r: Record<string, unknown>): Fila {
   return {
     ...actual,
     transportadora: r['transportadora'] ?? null,
@@ -257,9 +257,9 @@ export function armarEdicionItems(pedidoId: string, lineas: LineaEdicion[]): Dat
 }
 
 /** Totales e ids del servidor; los ítems que siguen iguales conservan su precio y los demás lo traen con el siguiente pull. */
-export function pedidoTrasItems(actual: Fila, lineas: LineaEdicion[], r: { subtotal?: unknown; impuestos?: unknown; total?: unknown; item_ids?: unknown }): Fila {
+export function pedidoTrasItems(actual: Fila, lineas: LineaEdicion[], r: Record<string, unknown>): Fila {
   const previos = new Map(filas(actual['items']).map((i) => [texto(i['id']), i]))
-  const ids = Array.isArray(r.item_ids) ? r.item_ids : []
+  const ids = Array.isArray(r['item_ids']) ? r['item_ids'] : []
   const items = lineas.map((l, i): Fila => {
     const id = texto(ids[i]) || l.id || ''
     const previo = previos.get(id)
@@ -271,9 +271,9 @@ export function pedidoTrasItems(actual: Fila, lineas: LineaEdicion[], r: { subto
   return {
     ...actual,
     items,
-    subtotal: numero(r.subtotal) ?? actual['subtotal'],
-    impuestos: numero(r.impuestos) ?? actual['impuestos'],
-    total: numero(r.total) ?? actual['total'],
+    subtotal: numero(r['subtotal']) ?? actual['subtotal'],
+    impuestos: numero(r['impuestos']) ?? actual['impuestos'],
+    total: numero(r['total']) ?? actual['total'],
   }
 }
 

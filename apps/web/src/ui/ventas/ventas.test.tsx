@@ -277,10 +277,11 @@ describe('rutas de ventas (CAM-57)', () => {
     await waitFor(() => expect(screen.getByRole('list', { name: 'Pedidos' })).toBeInTheDocument())
   })
 
-  it('/ventas/:id avisa que el detalle llega pronto y «Volver» regresa a ventas', async () => {
+  it('/ventas/:id es el detalle real (T-M4-05a) y «Volver» regresa a ventas', async () => {
     enRuta('/ventas/p1')
     expect(await screen.findByRole('heading', { level: 1, name: 'Pedido' })).toBeInTheDocument()
-    expect(screen.getByText(/llega pronto/i)).toBeInTheDocument()
+    expect(screen.queryByText(/llega pronto/i)).toBeNull()
+    expect(await screen.findByText(/No encontramos este pedido/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Volver' })).toHaveAttribute('href', '/ventas')
   })
 

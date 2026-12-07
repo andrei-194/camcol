@@ -1,0 +1,425 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useParams } from 'react-router-dom'
+import { useCatalogo, useCatalogoCtx } from '../../application/catalogo/contexto'
+import { useTerceros } from '../../application/terceros/terceros'
+import {
+  accionesPedido,
+  armarCambioEstado,
+  armarEdicionEnvio,
+  armarEdicionItems,
+  construirVistaPedido,
+  formEnvioDe,
+  lineasEdicionDe,
+  mensajeErrorOp,
+  pedidoTrasEnvio,
+  pedidoTrasEstado,
+  pedidoTrasItems,
+  textoEvento,
+  validarEnvio,
+  validarLineasEdicion,
+  validarMotivoPedido,
+  type FormEnvio,
+  type LineaEdicion,
+  type VistaPedido,
+} from '../../application/ventas/detalle'
+import { ETIQUETA_ESTADO_VENTA, usePedidos } from '../../application/ventas/lista'
+import type { Fila } from '../../infra/db/db'
+import { leerHistorialPedido, type EventoPedido } from '../../infra/supabase/historial'
+import { ErrorDominio, RequiereConexionError, type OpNueva } from '../../infra/sync/writer'
+import { formatCOP, formatCantidad } from '../../lib/formato'
+import { Aviso } from '../componentes/Aviso'
+import { Boton } from '../componentes/Boton'
+import { CampoTexto } from '../componentes/CampoTexto'
+import { Dinero } from '../componentes/Dinero'
+import { EtiquetaEstado } from '../componentes/EtiquetaEstado'
+import { Pagina } from '../componentes/Pagina'
+import { Tarjeta } from '../componentes/Tarjeta'
+import { CampoSelect, texto } from '../catalogo/campos'
+import { fechaLegible } from '../compras/Compras'
+import { usePendientesCtx } from '../pendientes/contexto'
+
+type Panel = 'cancelar' | 'devolver' | 'items' | 'envio' | null
+const ENTREGAS: Record<string, string> = { transportadora: 'Transportadora', propia: 'Entrega propia', recoge: 'Recoge el cliente' }
+const MEDIOS: Record<string, string> = { efectivo: 'Efectivo', nequi: 'Nequi', daviplata: 'Daviplata', transferencia: 'Transferencia', tarjeta: 'Tarjeta', otro: 'Otro' }
+const SIN_CONEXION = 'Esta acción requiere conexión. Conéctate e intenta de nuevo.'
+
+type CargaHistorial = { fase: 'cargando' } | { fase: 'error' } | { fase: 'listo'; eventos: EventoPedido[] }
+
+/**
+ * Detalle del pedido de venta (T-M4-05a, CAM-58): acciones por estado, envío, ítems, cobros e historial.
+ * Todo cambio es una op de CAM-115 y solo con conexión (D-009); el servidor decide y la pantalla muestra lo que contesta.
+ * «Finalizar» y el cobro llegan con T-M4-05b y T-M4-06.
+ */
+export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHistorial?: (pedidoId: string) => Promise<EventoPedido[]> } = {}) {
+  const { id = '' } = useParams()
+  const { db, escritor } = usePendientesCtx()
+  const { refrescar } = useCatalogoCtx()
+  const carga = usePedidos(db)
+  const terceros = useTerceros(db)
+  const catalogo = useCatalogo()
+  const [panel, setPanel] = useState<Panel>(null)
+  const [mensaje, setMensaje] = useState<{ tono: 'info' | 'error'; texto: string } | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const [historial, setHistorial] = useState<CargaHistorial>({ fase: 'cargando' })
+
+  const cargarHistorial = useCallback(() => {
+    leerHistorial(id).then((eventos) => setHistorial({ fase: 'listo', eventos }), () => setHistorial({ fase: 'error' }))
+  }, [id, leerHistorial])
+  useEffect(() => {
+    cargarHistorial()
+  }, [cargarHistorial])
+
+  const articulos = useMemo(() => (catalogo.fase === 'listo' ? catalogo.datos.articulos : []), [catalogo])
+  const nombreArticulo = (articuloId: string) => texto(articulos.find((a) => a.id === articuloId) ?? { id: '' }, 'nombre') || 'Artículo'
+
+  if (carga.fase === 'error') {
+    return (
+      <Pagina titulo="Pedido" volverA="/ventas">
+        <Aviso tono="error">No se pudo leer el pedido guardado en este teléfono.</Aviso>
+      </Pagina>
+    )
+  }
+  if (carga.fase !== 'listo' || terceros.fase === 'cargando') {
+    return (
+      <Pagina titulo="Pedido" volverA="/ventas">
+        <p role="status">Cargando…</p>
+      </Pagina>
+    )
+  }
+  const fila = carga.pedidos.find((p) => p.id === id && !p['deleted_at'])
+  if (!fila) {
+    return (
+      <Pagina titulo="Pedido" volverA="/ventas">
+        <Aviso tono="advertencia">No encontramos este pedido en este teléfono. Puede que aún no se haya sincronizado.</Aviso>
+      </Pagina>
+    )
+  }
+
+  const vista = construirVistaPedido(fila)
+  const quePuede = accionesPedido(vista.estado)
+  const cliente = terceros.fase === 'listo' ? terceros.terceros.find((t) => t.id === vista.clienteId) : undefined
+  const etiqueta = ETIQUETA_ESTADO_VENTA[vista.estado] ?? { texto: vista.estado || 'Sin estado', tono: 'neutro' as const }
+
+  /** Envía la op solo con conexión; si se aplicó, suma el cambio a la fila que haya AHORA en Dexie y pide el pull. */
+  async function enviar(op: Omit<OpNueva, 'soloEnLinea'>, alAplicar: (actual: Fila, resultado: Fila) => Fila, ok: string) {
+    if (!escritor) return setMensaje({ tono: 'error', texto: 'La aplicación aún no está lista. Intenta de nuevo.' })
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return setMensaje({ tono: 'error', texto: SIN_CONEXION })
+    setEnviando(true)
+    setMensaje(null)
+    try {
+      const r = await escritor.commit({ ...op, soloEnLinea: true })
+      if (r.estado !== 'aplicada') {
+        setMensaje({ tono: 'error', texto: SIN_CONEXION })
+        return
+      }
+      try {
+        await db.transaction('rw', db.pedidos_venta, async () => {
+          const actual = await db.pedidos_venta.get(id)
+          if (actual) await db.pedidos_venta.put(alAplicar(actual, (r.resultado ?? {}) as Fila))
+        })
+        setMensaje({ tono: 'info', texto: ok })
+      } catch {
+        setMensaje({ tono: 'info', texto: `${ok} Pulsa «Actualizar» para ver todo al día.` })
+      }
+      setPanel(null)
+      cargarHistorial()
+      void refrescar().catch(() => undefined)
+    } catch (err) {
+      if (err instanceof RequiereConexionError) setMensaje({ tono: 'error', texto: SIN_CONEXION })
+      else if (err instanceof ErrorDominio) setMensaje({ tono: 'error', texto: mensajeErrorOp(err.codigo, err.message) })
+      else setMensaje({ tono: 'error', texto: 'No se pudo guardar. Intenta de nuevo.' })
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  const cambiarEstado = (estado: 'confirmado' | 'cancelado' | 'devuelto', motivo = '') =>
+    enviar(
+      { tipo: 'pedido_venta.cambiar_estado', datos: armarCambioEstado(id, estado, motivo) },
+      (actual, r) => pedidoTrasEstado(actual, r),
+      estado === 'confirmado' ? 'Pedido confirmado.' : estado === 'cancelado' ? 'Pedido cancelado.' : 'Devolución registrada.',
+    )
+
+  const abrir = (p: Exclude<Panel, null>) => {
+    setMensaje(null)
+    setPanel((a) => (a === p ? null : p))
+  }
+  const errorEnPanel = mensaje?.tono === 'error' && panel !== null ? <Aviso tono="error">{mensaje.texto}</Aviso> : null
+
+  return (
+    <Pagina titulo="Pedido" volverA="/ventas">
+      <Tarjeta className="flex flex-col gap-2">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate font-semibold">{cliente ? String(cliente['nombre'] ?? '') : 'Cliente sin nombre'}</span>
+            <span className="text-pequeno text-texto-secundario">{fechaLegible(vista.fecha)}</span>
+          </div>
+          <EtiquetaEstado tono={etiqueta.tono}>{etiqueta.texto}</EtiquetaEstado>
+        </div>
+        <div className="flex justify-between gap-3">
+          <section aria-label="Total del pedido" className="flex flex-col">
+            <span className="text-pequeno text-texto-secundario">Total</span>
+            <Dinero valor={vista.total} className="text-seccion" />
+          </section>
+          {vista.porReembolsar > 0 ? (
+            <section aria-label="Por reembolsar" className="flex flex-col items-end">
+              <span className="text-pequeno text-texto-secundario">Por reembolsar</span>
+              <Dinero valor={vista.porReembolsar} className="text-seccion" />
+            </section>
+          ) : (
+            <section aria-label="Saldo por cobrar" className="flex flex-col items-end">
+              <span className="text-pequeno text-texto-secundario">Saldo por cobrar</span>
+              <Dinero valor={vista.estado === 'cancelado' || vista.estado === 'devuelto' ? 0 : vista.saldo} className="text-seccion" />
+            </section>
+          )}
+        </div>
+      </Tarjeta>
+
+      {mensaje && !errorEnPanel && <Aviso tono={mensaje.tono}>{mensaje.texto}</Aviso>}
+
+      <div className="flex flex-col gap-3">
+        {quePuede.confirmar && (
+          <Boton disabled={enviando} onClick={() => void cambiarEstado('confirmado')}>
+            {enviando ? 'Confirmando…' : 'Confirmar pedido'}
+          </Boton>
+        )}
+        {quePuede.editarItems && <Boton variante="secundario" onClick={() => abrir('items')}>Editar ítems</Boton>}
+        {quePuede.envio !== 'nada' && <Boton variante="secundario" onClick={() => abrir('envio')}>{quePuede.envio === 'todo' ? 'Editar envío' : 'Completar guía'}</Boton>}
+        {quePuede.cancelar && <Boton variante="peligro" onClick={() => abrir('cancelar')}>Cancelar pedido</Boton>}
+        {quePuede.devolver && <Boton variante="peligro" onClick={() => abrir('devolver')}>Registrar devolución</Boton>}
+      </div>
+
+      {panel === 'cancelar' && (
+        <PanelMotivo
+          titulo="Cancelación"
+          etiqueta="Motivo de la cancelación"
+          confirmar="Confirmar cancelación"
+          volver="No cancelar"
+          aviso={vista.cobrado > 0 ? `Este pedido ya tiene ${formatCOP(vista.cobrado)} cobrados. Cancelar no los devuelve: quedan por reembolsar.` : undefined}
+          enviando={enviando}
+          avisoError={errorEnPanel}
+          alCerrar={() => setPanel(null)}
+          alEnviar={(m) => void cambiarEstado('cancelado', m)}
+        />
+      )}
+      {panel === 'devolver' && (
+        <PanelMotivo
+          titulo="Devolución"
+          etiqueta="Motivo de la devolución"
+          confirmar="Confirmar devolución"
+          volver="No devolver"
+          aviso="La mercancía vuelve al inventario. El dinero no se devuelve solo: queda por reembolsar."
+          enviando={enviando}
+          avisoError={errorEnPanel}
+          alCerrar={() => setPanel(null)}
+          alEnviar={(m) => void cambiarEstado('devuelto', m)}
+        />
+      )}
+      {panel === 'envio' && quePuede.envio !== 'nada' && (
+        <PanelEnvio
+          vista={vista}
+          alcance={quePuede.envio}
+          enviando={enviando}
+          avisoError={errorEnPanel}
+          alCerrar={() => setPanel(null)}
+          alEnviar={(datos) => void enviar({ tipo: 'pedido_venta.editar_envio', datos }, (actual, r) => pedidoTrasEnvio(actual, r), 'Envío guardado.')}
+        />
+      )}
+      {panel === 'items' && quePuede.editarItems && (
+        <PanelItems
+          vista={vista}
+          articulos={articulos}
+          nombreArticulo={nombreArticulo}
+          enviando={enviando}
+          avisoError={errorEnPanel}
+          alCerrar={() => setPanel(null)}
+          alEnviar={(lineas) =>
+            void enviar(
+              { tipo: 'pedido_venta.editar_items', datos: armarEdicionItems(id, lineas) },
+              (actual, r) => pedidoTrasItems(actual, lineas, r),
+              'Ítems guardados. El servidor recalculó los precios y el total.',
+            )
+          }
+        />
+      )}
+
+      <Tarjeta className="flex flex-col gap-2">
+        <h2 className="text-seccion">Ítems</h2>
+        <ul className="flex flex-col gap-2">
+          {vista.items.map((i) => (
+            <li key={i.id} className="flex justify-between gap-3">
+              <span className="min-w-0 truncate">{`${formatCantidad(i.cantidad)} × ${nombreArticulo(i.articuloId)}`}</span>
+              {i.subtotal !== null ? <Dinero valor={i.subtotal} /> : <span className="text-texto-secundario">—</span>}
+            </li>
+          ))}
+        </ul>
+        {(vista.descuentoValor > 0 || vista.envioCobrado > 0 || vista.impuestos > 0) && (
+          <dl className="flex flex-col gap-1 border-t border-borde pt-2 text-pequeno text-texto-secundario">
+            <div className="flex justify-between"><dt>Subtotal</dt><dd>{formatCOP(vista.subtotal)}</dd></div>
+            {vista.descuentoValor > 0 && <div className="flex justify-between"><dt>Descuento</dt><dd>{`− ${formatCOP(vista.descuentoValor)}`}</dd></div>}
+            {vista.impuestos > 0 && <div className="flex justify-between"><dt>Impuestos</dt><dd>{formatCOP(vista.impuestos)}</dd></div>}
+            {vista.envioCobrado > 0 && <div className="flex justify-between"><dt>Envío cobrado</dt><dd>{formatCOP(vista.envioCobrado)}</dd></div>}
+          </dl>
+        )}
+      </Tarjeta>
+
+      <Tarjeta className="flex flex-col gap-1">
+        <h2 className="text-seccion">Envío</h2>
+        <p>{ENTREGAS[vista.entregaTipo] ?? 'Sin tipo de entrega'}</p>
+        {vista.transportadora && <p>{`Transportadora: ${vista.transportadora}`}</p>}
+        {vista.guia && <p>{`Guía: ${vista.guia}`}</p>}
+        {vista.envioCosto > 0 && <p className="text-pequeno text-texto-secundario">{`Costo del envío: ${formatCOP(vista.envioCosto)}`}</p>}
+        {(vista.direccion || vista.municipio) && <p className="text-pequeno text-texto-secundario">{[vista.direccion, vista.municipio].filter(Boolean).join(', ')}</p>}
+      </Tarjeta>
+
+      <Tarjeta className="flex flex-col gap-2">
+        <h2 className="text-seccion">Cobros</h2>
+        {vista.cobros.length === 0 ? (
+          <p className="text-texto-secundario">Todavía no hay cobros.</p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {vista.cobros.map((c) => (
+              <li key={c.id} className="flex justify-between gap-3">
+                <span>{`${c.direccion === 'reembolso' ? 'Reembolso' : 'Cobro'} · ${MEDIOS[c.medio] ?? c.medio} · ${fechaLegible(c.fecha)}`}</span>
+                <span>{`${c.direccion === 'reembolso' ? '− ' : ''}${formatCOP(c.valor)}`}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Tarjeta>
+
+      <Tarjeta className="flex flex-col gap-2">
+        <h2 className="text-seccion">Historial</h2>
+        {historial.fase === 'cargando' && <p role="status" className="text-texto-secundario">Cargando…</p>}
+        {historial.fase === 'error' && <p className="text-texto-secundario">El historial necesita conexión. Los demás datos están en este teléfono.</p>}
+        {historial.fase === 'listo' && historial.eventos.length === 0 && <p className="text-texto-secundario">Sin cambios de estado todavía.</p>}
+        {historial.fase === 'listo' && historial.eventos.length > 0 && (
+          <ul className="flex flex-col gap-1">
+            {historial.eventos.map((e) => (
+              <li key={e.id} className="flex flex-col">
+                <span>{textoEvento(e)}</span>
+                <span className="text-pequeno text-texto-secundario">{fechaLegible(e.creado_en)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Tarjeta>
+    </Pagina>
+  )
+}
+
+function PanelMotivo({ titulo, etiqueta, confirmar, volver, aviso, enviando, avisoError, alCerrar, alEnviar }: {
+  titulo: string
+  etiqueta: string
+  confirmar: string
+  volver: string
+  aviso?: string
+  enviando: boolean
+  avisoError: React.ReactNode
+  alCerrar: () => void
+  alEnviar: (motivo: string) => void
+}) {
+  const [motivo, setMotivo] = useState('')
+  const [error, setError] = useState<string | undefined>()
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    const err = validarMotivoPedido(motivo)
+    setError(err)
+    if (!err) alEnviar(motivo)
+  }
+  return (
+    <form aria-label={titulo} onSubmit={enviar} noValidate className="flex flex-col gap-4">
+      {aviso && <Aviso tono="advertencia">{aviso}</Aviso>}
+      <CampoTexto etiqueta={etiqueta} autoComplete="off" value={motivo} onChange={(ev) => setMotivo(ev.target.value)} error={error} />
+      {avisoError}
+      <Boton type="submit" variante="peligro" disabled={enviando}>{enviando ? 'Guardando…' : confirmar}</Boton>
+      <Boton variante="secundario" onClick={alCerrar}>{volver}</Boton>
+    </form>
+  )
+}
+
+function PanelEnvio({ vista, alcance, enviando, avisoError, alCerrar, alEnviar }: {
+  vista: VistaPedido
+  alcance: 'todo' | 'guia'
+  enviando: boolean
+  avisoError: React.ReactNode
+  alCerrar: () => void
+  alEnviar: (datos: NonNullable<ReturnType<typeof armarEdicionEnvio>>) => void
+}) {
+  const [f, setF] = useState<FormEnvio>(() => formEnvioDe(vista))
+  const [errores, setErrores] = useState<ReturnType<typeof validarEnvio>>({})
+  const [sinCambios, setSinCambios] = useState(false)
+  const poner = (parcial: Partial<FormEnvio>) => setF((x) => ({ ...x, ...parcial }))
+  function guardar(e: FormEvent) {
+    e.preventDefault()
+    const errs = alcance === 'todo' ? validarEnvio(f) : {}
+    setErrores(errs)
+    if (Object.keys(errs).length > 0) return
+    const datos = armarEdicionEnvio(vista, f, alcance)
+    setSinCambios(datos === null)
+    if (datos) alEnviar(datos)
+  }
+  return (
+    <form aria-label="Envío" onSubmit={guardar} noValidate className="flex flex-col gap-4">
+      {alcance === 'todo' && (
+        <CampoSelect etiqueta="Tipo de entrega" value={f.entregaTipo} onChange={(ev) => poner({ entregaTipo: ev.target.value })}>
+          {Object.entries(ENTREGAS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </CampoSelect>
+      )}
+      <CampoTexto etiqueta="Transportadora" autoComplete="off" value={f.transportadora} onChange={(ev) => poner({ transportadora: ev.target.value })} />
+      <CampoTexto etiqueta="Número de guía" autoComplete="off" value={f.guia} onChange={(ev) => poner({ guia: ev.target.value })} />
+      {alcance === 'todo' && (
+        <>
+          <CampoTexto etiqueta="Costo del envío (lo que paga Camino)" inputMode="numeric" autoComplete="off" value={f.envioCosto} onChange={(ev) => poner({ envioCosto: ev.target.value })} error={errores.envioCosto} />
+          <CampoTexto etiqueta="Envío cobrado al cliente" inputMode="numeric" autoComplete="off" value={f.envioCobrado} onChange={(ev) => poner({ envioCobrado: ev.target.value })} error={errores.envioCobrado} />
+        </>
+      )}
+      {sinCambios && <Aviso tono="info">No hay cambios que guardar.</Aviso>}
+      {avisoError}
+      <Boton type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar envío'}</Boton>
+      <Boton variante="secundario" onClick={alCerrar}>Cerrar</Boton>
+    </form>
+  )
+}
+
+function PanelItems({ vista, articulos, nombreArticulo, enviando, avisoError, alCerrar, alEnviar }: {
+  vista: VistaPedido
+  articulos: Fila[]
+  nombreArticulo: (id: string) => string
+  enviando: boolean
+  avisoError: React.ReactNode
+  alCerrar: () => void
+  alEnviar: (lineas: LineaEdicion[]) => void
+}) {
+  const [lineas, setLineas] = useState<LineaEdicion[]>(() => lineasEdicionDe(vista))
+  const [errores, setErrores] = useState<ReturnType<typeof validarLineasEdicion>>({})
+  const ponerLinea = (i: number, parcial: Partial<LineaEdicion>) => setLineas((ls) => ls.map((l, j) => (j === i ? { ...l, ...parcial } : l)))
+  const disponibles = articulos.filter((a) => !lineas.some((l) => l.articuloId === a.id))
+  function guardar(e: FormEvent) {
+    e.preventDefault()
+    const errs = validarLineasEdicion(lineas)
+    setErrores(errs)
+    if (Object.keys(errs).length === 0) alEnviar(lineas)
+  }
+  return (
+    <form aria-label="Ítems" onSubmit={guardar} noValidate className="flex flex-col gap-4">
+      <Aviso tono="info">El servidor recalcula los precios y el total al guardar. Si cambias el artículo o la cantidad, usa el precio vigente.</Aviso>
+      {lineas.map((l, i) => (
+        <Tarjeta key={l.id ?? l.articuloId} className="flex flex-col gap-3">
+          <p className="font-semibold">{nombreArticulo(l.articuloId)}</p>
+          <CampoTexto etiqueta={`Cantidad de ${nombreArticulo(l.articuloId)}`} inputMode="decimal" autoComplete="off" value={l.cantidad} onChange={(ev) => ponerLinea(i, { cantidad: ev.target.value })} error={errores.lineas?.[i]?.cantidad} />
+          <CampoTexto etiqueta={`Descuento % de ${nombreArticulo(l.articuloId)}`} inputMode="decimal" autoComplete="off" value={l.descuentoPct} onChange={(ev) => ponerLinea(i, { descuentoPct: ev.target.value })} error={errores.lineas?.[i]?.descuento} />
+          <Boton variante="secundario" onClick={() => setLineas((ls) => ls.filter((_, j) => j !== i))}>{`Quitar ${nombreArticulo(l.articuloId)}`}</Boton>
+        </Tarjeta>
+      ))}
+      {errores.items && <Aviso tono="error">{errores.items}</Aviso>}
+      <CampoSelect etiqueta="Agregar artículo" value="" onChange={(ev) => ev.target.value && setLineas((ls) => [...ls, { articuloId: ev.target.value, cantidad: '1', descuentoPct: '' }])}>
+        <option value="">Elige un artículo…</option>
+        {disponibles.map((a) => <option key={a.id} value={a.id}>{texto(a, 'nombre')}</option>)}
+      </CampoSelect>
+      {avisoError}
+      <Boton type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar ítems'}</Boton>
+      <Boton variante="secundario" onClick={alCerrar}>Cerrar</Boton>
+    </form>
+  )
+}

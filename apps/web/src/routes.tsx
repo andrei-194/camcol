@@ -14,6 +14,7 @@ import { Catalogo } from './ui/catalogo/Catalogo'
 import { FormularioArticulo } from './ui/catalogo/FormularioArticulo'
 import { ListasPrecio } from './ui/catalogo/ListasPrecio'
 import { Pendientes } from './ui/pendientes/Pendientes'
+import { PedidoDetalle } from './ui/ventas/PedidoDetalle'
 import { PedidoNuevo } from './ui/ventas/PedidoNuevo'
 import { Ventas } from './ui/ventas/Ventas'
 import { TerceroDetalle } from './ui/terceros/TerceroDetalle'
@@ -33,7 +34,7 @@ export function AppRoutes() {
         <Route path="/mas" element={<Mas />} />
         <Route path="/ventas" element={<Ventas />} />
         <Route path="/ventas/nuevo" element={<PedidoNuevo />} />
-        <Route path="/ventas/:id" element={<Proximamente titulo="Pedido" volverA="/ventas" detalle="Aquí verás el detalle del pedido y sus acciones." />} />
+        <Route path="/ventas/:id" element={<PedidoDetalle />} />
         <Route path="/compras" element={<Compras />} />
         <Route path="/compras/nueva" element={<CompraNueva />} />
         <Route path="/compras/:id" element={<CompraDetalle />} />
