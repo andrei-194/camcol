@@ -72,7 +72,7 @@ export function agregarArticulo(f: FormPedido, articuloId: string): FormPedido {
 }
 
 const opc = (t: string) => (t.trim() ? t.trim() : undefined)
-const pesos = (t: string) => (t.trim() === '' ? 0 : parseValor(t))
+export const pesos = (t: string) => (t.trim() === '' ? 0 : parseValor(t))
 
 /** Descuento del ítem en %, 0 si está vacío; null si no es un número entre 0 y 100. */
 export function parseDescuento(t: string): number | null {

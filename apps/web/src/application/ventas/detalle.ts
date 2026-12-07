@@ -4,9 +4,8 @@
 import { cobradoNeto, saldoPedido, type PagoPedido } from '../../domain/totals'
 import type { Fila } from '../../infra/db/db'
 import { parseCantidad } from '../compras/compras'
-import { parseValor } from '../gastos/gastos'
 import type { Entrega } from './pedido'
-import { parseDescuento } from './pedido'
+import { parseDescuento, pesos } from './pedido'
 import { ETIQUETA_ESTADO_VENTA } from './lista'
 
 const texto = (v: unknown) => (typeof v === 'string' ? v : '')
@@ -24,7 +23,7 @@ export interface ItemVista {
   cantidad: number
   descuentoPct: number
   precioUnitario: number | null
-  /** `round(cantidad · precio_unitario)`; null si el ítem aún no trae precio (recién editado, antes del pull). */
+  /** `cantidad · precio_unitario` a centavos; null si el ítem aún no trae precio (recién editado, antes del pull). */
   subtotal: number | null
 }
 export interface CobroVista {
@@ -164,8 +163,6 @@ export const formEnvioDe = (v: VistaPedido): FormEnvio => ({
   envioCobrado: aPesos(v.envioCobrado),
 })
 
-const pesos = (t: string) => (t.trim() === '' ? 0 : parseValor(t))
-
 export function validarEnvio(f: FormEnvio): { envioCosto?: string; envioCobrado?: string } {
   const e: { envioCosto?: string; envioCobrado?: string } = {}
   if (pesos(f.envioCosto) === null) e.envioCosto = 'Escribe un valor en pesos, sin decimales.'
@@ -186,8 +183,8 @@ export function armarEdicionEnvio(v: VistaPedido, f: FormEnvio, alcance: 'todo' 
   const d: DatosEnvio = { pedido_id: v.id }
   const transp = f.transportadora.trim()
   const guia = f.guia.trim()
-  if (transp !== v.transportadora) d.transportadora = transp || null
-  if (guia !== v.guia) d.guia = guia || null
+  if (transp !== v.transportadora.trim()) d.transportadora = transp || null
+  if (guia !== v.guia.trim()) d.guia = guia || null
   if (alcance === 'todo') {
     if (f.entregaTipo !== v.entregaTipo && ['transportadora', 'propia', 'recoge'].includes(f.entregaTipo)) d.entrega_tipo = f.entregaTipo as Entrega
     const costo = pesos(f.envioCosto)
@@ -295,8 +292,14 @@ export function mensajeErrorOp(codigo: string, mensaje: string): string {
       return 'Un artículo no tiene precio en la lista del cliente ni en la pública.'
     case 'E_REF':
       return 'El pedido o un artículo ya no existe. Actualiza la pantalla.'
-    default:
-      return mensaje.trim() || 'No se pudo guardar. Intenta de nuevo.'
+    default: {
+      // El servidor antepone `CODIGO: `; el usuario no lo necesita.
+      const limpio = mensaje.replace(/^[A-Z][A-Z0-9_]*:\s*/, '').trim()
+      if (codigo === 'DATOS_INVALIDOS' && /descuento/i.test(limpio) && /subtotal/i.test(limpio)) {
+        return 'El descuento del pedido supera el subtotal de los ítems. Baja el descuento o conserva más artículos.'
+      }
+      return limpio || 'No se pudo guardar. Intenta de nuevo.'
+    }
   }
 }
 

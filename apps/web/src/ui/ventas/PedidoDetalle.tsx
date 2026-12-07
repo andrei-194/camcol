@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useParams } from 'react-router-dom'
 import { useCatalogo, useCatalogoCtx } from '../../application/catalogo/contexto'
 import { useTerceros } from '../../application/terceros/terceros'
@@ -27,6 +27,7 @@ import type { Fila } from '../../infra/db/db'
 import { leerHistorialPedido, type EventoPedido } from '../../infra/supabase/historial'
 import { ErrorDominio, RequiereConexionError, type OpNueva } from '../../infra/sync/writer'
 import { formatCOP, formatCantidad } from '../../lib/formato'
+import { uuidV7 } from '../../lib/uuid'
 import { Aviso } from '../componentes/Aviso'
 import { Boton } from '../componentes/Boton'
 import { CampoTexto } from '../componentes/CampoTexto'
@@ -58,7 +59,10 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
   const terceros = useTerceros(db)
   const catalogo = useCatalogo()
   const [panel, setPanel] = useState<Panel>(null)
-  const [mensaje, setMensaje] = useState<{ tono: 'info' | 'error'; texto: string } | null>(null)
+  // `origen`: el panel desde el que se envió (null = botón directo), para no mostrar el error en otro panel.
+  const [mensaje, setMensaje] = useState<{ tono: 'info' | 'error'; texto: string; origen?: Panel } | null>(null)
+  // Mismo `op_id` al reintentar la misma operación: si el servidor ya la aplicó y se perdió la respuesta, contesta `ya_aplicada`.
+  const intento = useRef<{ firma: string; opId: string } | null>(null)
   const [enviando, setEnviando] = useState(false)
   const [historial, setHistorial] = useState<CargaHistorial>({ fase: 'cargando' })
 
@@ -70,7 +74,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
   }, [cargarHistorial])
 
   const articulos = useMemo(() => (catalogo.fase === 'listo' ? catalogo.datos.articulos : []), [catalogo])
-  const nombreArticulo = (articuloId: string) => texto(articulos.find((a) => a.id === articuloId) ?? { id: '' }, 'nombre') || 'Artículo'
+  const nombreArticulo = (articuloId: string) => texto(articulos.find((a) => a.id === articuloId) ?? { id: '' }, 'nombre') || `Artículo ${articuloId.slice(0, 6)}`
 
   if (carga.fase === 'error') {
     return (
@@ -101,17 +105,20 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
   const etiqueta = ETIQUETA_ESTADO_VENTA[vista.estado] ?? { texto: vista.estado || 'Sin estado', tono: 'neutro' as const }
 
   /** Envía la op solo con conexión; si se aplicó, suma el cambio a la fila que haya AHORA en Dexie y pide el pull. */
-  async function enviar(op: Omit<OpNueva, 'soloEnLinea'>, alAplicar: (actual: Fila, resultado: Fila) => Fila, ok: string) {
+  async function enviar(op: Omit<OpNueva, 'soloEnLinea' | 'opId'>, alAplicar: (actual: Fila, resultado: Fila) => Fila, ok: string, origen: Panel = null) {
     if (!escritor) return setMensaje({ tono: 'error', texto: 'La aplicación aún no está lista. Intenta de nuevo.' })
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return setMensaje({ tono: 'error', texto: SIN_CONEXION })
     setEnviando(true)
     setMensaje(null)
+    const firma = JSON.stringify([op.tipo, op.datos])
+    if (intento.current?.firma !== firma) intento.current = { firma, opId: uuidV7() }
     try {
-      const r = await escritor.commit({ ...op, soloEnLinea: true })
+      const r = await escritor.commit({ ...op, soloEnLinea: true, opId: intento.current.opId })
       if (r.estado !== 'aplicada') {
-        setMensaje({ tono: 'error', texto: SIN_CONEXION })
+        setMensaje({ tono: 'error', texto: SIN_CONEXION, origen })
         return
       }
+      intento.current = null
       try {
         await db.transaction('rw', db.pedidos_venta, async () => {
           const actual = await db.pedidos_venta.get(id)
@@ -119,32 +126,39 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
         })
         setMensaje({ tono: 'info', texto: ok })
       } catch {
-        setMensaje({ tono: 'info', texto: `${ok} Pulsa «Actualizar» para ver todo al día.` })
+        setMensaje({ tono: 'info', texto: `${ok} Para verlo al día, usa «Actualizar datos» en Ajustes.` })
       }
       setPanel(null)
       cargarHistorial()
       void refrescar().catch(() => undefined)
     } catch (err) {
-      if (err instanceof RequiereConexionError) setMensaje({ tono: 'error', texto: SIN_CONEXION })
-      else if (err instanceof ErrorDominio) setMensaje({ tono: 'error', texto: mensajeErrorOp(err.codigo, err.message) })
-      else setMensaje({ tono: 'error', texto: 'No se pudo guardar. Intenta de nuevo.' })
+      if (err instanceof RequiereConexionError) setMensaje({ tono: 'error', texto: SIN_CONEXION, origen })
+      else if (err instanceof ErrorDominio) {
+        setMensaje({ tono: 'error', texto: mensajeErrorOp(err.codigo, err.message), origen })
+        // El pedido cambió en otro lado: se trae lo vigente para que los botones y el estado se pongan al día.
+        if (err.codigo === 'E_ESTADO' || err.codigo === 'E_REF') {
+          cargarHistorial()
+          void refrescar().catch(() => undefined)
+        }
+      } else setMensaje({ tono: 'error', texto: 'No se pudo guardar. Intenta de nuevo.', origen })
     } finally {
       setEnviando(false)
     }
   }
 
-  const cambiarEstado = (estado: 'confirmado' | 'cancelado' | 'devuelto', motivo = '') =>
+  const cambiarEstado = (estado: 'confirmado' | 'cancelado' | 'devuelto', motivo = '', origen: Panel = null) =>
     enviar(
       { tipo: 'pedido_venta.cambiar_estado', datos: armarCambioEstado(id, estado, motivo) },
       (actual, r) => pedidoTrasEstado(actual, r),
       estado === 'confirmado' ? 'Pedido confirmado.' : estado === 'cancelado' ? 'Pedido cancelado.' : 'Devolución registrada.',
+      origen,
     )
 
   const abrir = (p: Exclude<Panel, null>) => {
     setMensaje(null)
     setPanel((a) => (a === p ? null : p))
   }
-  const errorEnPanel = mensaje?.tono === 'error' && panel !== null ? <Aviso tono="error">{mensaje.texto}</Aviso> : null
+  const errorEnPanel = mensaje?.tono === 'error' && panel !== null && mensaje.origen === panel ? <Aviso tono="error">{mensaje.texto}</Aviso> : null
 
   return (
     <Pagina titulo="Pedido" volverA="/ventas">
@@ -183,9 +197,9 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
             {enviando ? 'Confirmando…' : 'Confirmar pedido'}
           </Boton>
         )}
-        {quePuede.editarItems && <Boton variante="secundario" onClick={() => abrir('items')}>Editar ítems</Boton>}
+        {quePuede.editarItems && <Boton variante="secundario" disabled={enviando} onClick={() => abrir('items')}>Editar ítems</Boton>}
         {quePuede.envio !== 'nada' && <Boton variante="secundario" onClick={() => abrir('envio')}>{quePuede.envio === 'todo' ? 'Editar envío' : 'Completar guía'}</Boton>}
-        {quePuede.cancelar && <Boton variante="peligro" onClick={() => abrir('cancelar')}>Cancelar pedido</Boton>}
+        {quePuede.cancelar && <Boton variante="peligro" disabled={enviando} onClick={() => abrir('cancelar')}>Cancelar pedido</Boton>}
         {quePuede.devolver && <Boton variante="peligro" onClick={() => abrir('devolver')}>Registrar devolución</Boton>}
       </div>
 
@@ -199,7 +213,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
-          alEnviar={(m) => void cambiarEstado('cancelado', m)}
+          alEnviar={(m) => void cambiarEstado('cancelado', m, 'cancelar')}
         />
       )}
       {panel === 'devolver' && (
@@ -212,7 +226,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
-          alEnviar={(m) => void cambiarEstado('devuelto', m)}
+          alEnviar={(m) => void cambiarEstado('devuelto', m, 'devolver')}
         />
       )}
       {panel === 'envio' && quePuede.envio !== 'nada' && (
@@ -222,7 +236,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
-          alEnviar={(datos) => void enviar({ tipo: 'pedido_venta.editar_envio', datos }, (actual, r) => pedidoTrasEnvio(actual, r), 'Envío guardado.')}
+          alEnviar={(datos) => void enviar({ tipo: 'pedido_venta.editar_envio', datos }, (actual, r) => pedidoTrasEnvio(actual, r), 'Envío guardado.', 'envio')}
         />
       )}
       {panel === 'items' && quePuede.editarItems && (
@@ -238,6 +252,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
               { tipo: 'pedido_venta.editar_items', datos: armarEdicionItems(id, lineas) },
               (actual, r) => pedidoTrasItems(actual, lineas, r),
               'Ítems guardados. El servidor recalculó los precios y el total.',
+              'items',
             )
           }
         />
@@ -346,6 +361,8 @@ function PanelEnvio({ vista, alcance, enviando, avisoError, alCerrar, alEnviar }
   alCerrar: () => void
   alEnviar: (datos: NonNullable<ReturnType<typeof armarEdicionEnvio>>) => void
 }) {
+  // El diff se arma contra el pedido tal como estaba al abrir el panel: un pull con el panel abierto no debe borrar lo del otro socio.
+  const [base] = useState(vista)
   const [f, setF] = useState<FormEnvio>(() => formEnvioDe(vista))
   const [errores, setErrores] = useState<ReturnType<typeof validarEnvio>>({})
   const [sinCambios, setSinCambios] = useState(false)
@@ -355,7 +372,7 @@ function PanelEnvio({ vista, alcance, enviando, avisoError, alCerrar, alEnviar }
     const errs = alcance === 'todo' ? validarEnvio(f) : {}
     setErrores(errs)
     if (Object.keys(errs).length > 0) return
-    const datos = armarEdicionEnvio(vista, f, alcance)
+    const datos = armarEdicionEnvio(base, f, alcance)
     setSinCambios(datos === null)
     if (datos) alEnviar(datos)
   }
@@ -394,7 +411,7 @@ function PanelItems({ vista, articulos, nombreArticulo, enviando, avisoError, al
   const [lineas, setLineas] = useState<LineaEdicion[]>(() => lineasEdicionDe(vista))
   const [errores, setErrores] = useState<ReturnType<typeof validarLineasEdicion>>({})
   const ponerLinea = (i: number, parcial: Partial<LineaEdicion>) => setLineas((ls) => ls.map((l, j) => (j === i ? { ...l, ...parcial } : l)))
-  const disponibles = articulos.filter((a) => !lineas.some((l) => l.articuloId === a.id))
+  const disponibles = articulos.filter((a) => a['activo'] !== false && !lineas.some((l) => l.articuloId === a.id))
   function guardar(e: FormEvent) {
     e.preventDefault()
     const errs = validarLineasEdicion(lineas)
