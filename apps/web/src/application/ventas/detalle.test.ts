@@ -5,16 +5,20 @@ import type { Fila } from '../../infra/db/db'
 import {
   accionesPedido,
   armarCambioEstado,
+  armarCobro,
   armarEdicionEnvio,
   armarEdicionItems,
   construirVistaPedido,
+  formCobroDe,
   formEnvioDe,
   lineasEdicionDe,
   mensajeErrorOp,
+  pedidoTrasCobro,
   pedidoTrasEnvio,
   pedidoTrasEstado,
   pedidoTrasItems,
   textoEvento,
+  validarCobro,
   validarEnvio,
   validarLineasEdicion,
   validarMotivoPedido,
@@ -71,17 +75,17 @@ describe('construirVistaPedido', () => {
 
 describe('accionesPedido [RF-VEN-05][RF-VEN-10]', () => {
   it('recibido: confirmar, cancelar, editar ítems y todo el envío', () => {
-    expect(accionesPedido('recibido')).toEqual({ confirmar: true, cancelar: true, devolver: false, editarItems: true, envio: 'todo' })
+    expect(accionesPedido('recibido')).toEqual({ confirmar: true, cancelar: true, devolver: false, editarItems: true, envio: 'todo', cobrar: true })
   })
   it('confirmado: cancelar, editar ítems y todo el envío (finalizar es de T-M4-05b)', () => {
-    expect(accionesPedido('confirmado')).toEqual({ confirmar: false, cancelar: true, devolver: false, editarItems: true, envio: 'todo' })
+    expect(accionesPedido('confirmado')).toEqual({ confirmar: false, cancelar: true, devolver: false, editarItems: true, envio: 'todo', cobrar: true })
   })
   it('finalizado: devolver y solo transportadora y guía', () => {
-    expect(accionesPedido('finalizado')).toEqual({ confirmar: false, cancelar: false, devolver: true, editarItems: false, envio: 'guia' })
+    expect(accionesPedido('finalizado')).toEqual({ confirmar: false, cancelar: false, devolver: true, editarItems: false, envio: 'guia', cobrar: false })
   })
   it('cancelado, devuelto o desconocido: nada', () => {
     for (const e of ['cancelado', 'devuelto', 'raro', '']) {
-      expect(accionesPedido(e)).toEqual({ confirmar: false, cancelar: false, devolver: false, editarItems: false, envio: 'nada' })
+      expect(accionesPedido(e)).toEqual({ confirmar: false, cancelar: false, devolver: false, editarItems: false, envio: 'nada', cobrar: false })
     }
   })
 })
@@ -194,6 +198,7 @@ describe('mensajeErrorOp: códigos del servidor en lenguaje claro', () => {
     ['E_TOTAL', /cobrado/i],
     ['E_PRECIO', /precio/i],
     ['E_REF', /no existe|no está/i],
+    ['E_SOBREPAGO', /saldo/i],
   ])('%s', (codigo, patron) => {
     expect(mensajeErrorOp(codigo, 'texto del servidor')).toMatch(patron)
   })
@@ -215,5 +220,37 @@ describe('textoEvento [RF-VEN-07]', () => {
     expect(textoEvento({ estado_anterior: 'recibido', estado_nuevo: 'confirmado', motivo: null })).toBe('Recibido → Confirmado')
     expect(textoEvento({ estado_anterior: 'confirmado', estado_nuevo: 'cancelado', motivo: 'Ya no lo quiere' })).toBe('Confirmado → Cancelado · Ya no lo quiere')
     expect(textoEvento({ estado_anterior: null, estado_nuevo: 'recibido', motivo: null })).toBe('Recibido')
+  })
+})
+
+describe('cobro [RF-PAG-01][RF-PAG-05][RN-PAG-02] (T-M4-06)', () => {
+  const v = construirVistaPedido(pedido({ estado: 'confirmado' })) // total 33.000, cobrado neto 8.000, saldo 25.000
+  const hoy = '2026-12-08'
+  it('formCobroDe propone el saldo completo, efectivo y hoy', () => {
+    expect(formCobroDe(v, hoy)).toEqual({ valor: '25.000', medio: 'efectivo', fecha: hoy, referencia: '' })
+  })
+  it('validarCobro: valor entero > 0 y hasta el saldo; medio conocido; fecha no futura', () => {
+    const ok = formCobroDe(v, hoy)
+    expect(validarCobro(ok, v, hoy)).toEqual({})
+    expect(validarCobro({ ...ok, valor: '10000' }, v, hoy)).toEqual({}) // parcial
+    expect(validarCobro({ ...ok, valor: '' }, v, hoy).valor).toMatch(/valor/i)
+    expect(validarCobro({ ...ok, valor: '10.5' }, v, hoy).valor).toMatch(/entero/i)
+    expect(validarCobro({ ...ok, valor: '0' }, v, hoy).valor).toMatch(/mayor que cero/i)
+    expect(validarCobro({ ...ok, valor: '25001' }, v, hoy).valor).toMatch(/saldo/i)
+    expect(validarCobro({ ...ok, medio: 'bitcoin' }, v, hoy).medio).toBeTruthy()
+    expect(validarCobro({ ...ok, fecha: '' }, v, hoy).fecha).toBeTruthy()
+    expect(validarCobro({ ...ok, fecha: '2026-12-09' }, v, hoy).fecha).toMatch(/futura/i)
+  })
+  it('armarCobro: id fijo, valor en número y referencia solo si se escribió', () => {
+    const f = { valor: '10.000', medio: 'nequi', fecha: hoy, referencia: '  ' }
+    expect(armarCobro('p1', f, 'g9')).toEqual({ id: 'g9', pedido_id: 'p1', valor: 10000, medio: 'nequi', fecha: hoy })
+    expect(armarCobro('p1', { ...f, referencia: ' M123 ' }, 'g9')).toEqual({ id: 'g9', pedido_id: 'p1', valor: 10000, medio: 'nequi', fecha: hoy, referencia: 'M123' })
+  })
+  it('pedidoTrasCobro agrega el cobro con el id del servidor y el saldo baja', () => {
+    const d = armarCobro('p1', { valor: '25.000', medio: 'nequi', fecha: hoy, referencia: '' }, 'g9')
+    const fila = pedidoTrasCobro(pedido({ estado: 'confirmado' }), d, { pago_id: 'g9', saldo: 0 })
+    const vista = construirVistaPedido(fila)
+    expect(vista.cobros.map((c) => c.id)).toEqual(['g1', 'g2', 'g9'])
+    expect(vista.saldo).toBe(0)
   })
 })

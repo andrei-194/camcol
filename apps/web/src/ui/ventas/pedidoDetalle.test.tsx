@@ -110,11 +110,11 @@ describe('[RF-VEN-07] contenido del detalle', () => {
 
 describe('[RF-VEN-05][RF-VEN-10] acciones por estado', () => {
   it.each([
-    ['recibido', ['Confirmar pedido', 'Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Registrar devolución']],
-    ['confirmado', ['Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Confirmar pedido', 'Registrar devolución']],
-    ['finalizado', ['Completar guía', 'Registrar devolución'], ['Confirmar pedido', 'Cancelar pedido', 'Editar ítems']],
-    ['cancelado', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía']],
-    ['devuelto', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía']],
+    ['recibido', ['Confirmar pedido', 'Registrar cobro', 'Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Registrar devolución']],
+    ['confirmado', ['Registrar cobro', 'Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Confirmar pedido', 'Registrar devolución']],
+    ['finalizado', ['Completar guía', 'Registrar devolución'], ['Confirmar pedido', 'Cancelar pedido', 'Editar ítems', 'Registrar cobro']],
+    ['cancelado', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía', 'Registrar cobro']],
+    ['devuelto', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía', 'Registrar cobro']],
   ])('%s', async (estado, hay, noHay) => {
     await db.pedidos_venta.put(pedido({ estado }))
     montar()
@@ -382,5 +382,84 @@ describe('[egm-lite] hallazgos de la revisión', () => {
     fireEvent.click(boton('Guardar ítems'))
     await screen.findByText(/Ítems guardados/)
     expect((enviadas()[0]!.datos as { items: Array<Record<string, unknown>> }).items[0]).toMatchObject({ id: 'i1', descuento_pct: 10 })
+  })
+})
+
+describe('[RF-PAG-01][RF-PAG-05] registrar cobro (T-M4-06)', () => {
+  const conCobro = (extra: Record<string, unknown> = {}) =>
+    pedido({ estado: 'confirmado', pagos: [{ id: 'g1', direccion: 'cobro', valor: 10000, medio: 'nequi', fecha: '2026-12-03T10:00:00Z' }], ...extra })
+  const cobros = async () => ((await db.pedidos_venta.get('p1'))?.['pagos'] as Array<{ id: string }>).map((g) => g.id)
+
+  it('propone el saldo; un cobro parcial envía pago.cobrar y el saldo baja con lo que contestó el servidor', async () => {
+    await db.pedidos_venta.put(conCobro())
+    srv.manejadores['pago.cobrar'] = (op) => ({ status: 'ok', resultado: { pago_id: (op.datos as { id: string }).id, pedido_id: 'p1', valor: 5000, cobrado_neto: 15000, saldo: 18000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
+    expect(screen.getByLabelText(/Valor del cobro/)).toHaveValue('23.000')
+    escribir(/Valor del cobro/, '5000')
+    fireEvent.click(screen.getByRole('radio', { name: 'Daviplata' }))
+    escribir(/Referencia/, 'D-77')
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText('Cobro registrado.')).toBeInTheDocument()
+    expect(enviadas()[0]).toMatchObject({ tipo: 'pago.cobrar', datos: { pedido_id: 'p1', valor: 5000, medio: 'daviplata', referencia: 'D-77' } })
+    expect(await cobros()).toHaveLength(2)
+    expect(within(screen.getByLabelText('Saldo por cobrar')).getByText(/18\.000/)).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Cobro' })).toBeNull()
+    expect(refrescar).toHaveBeenCalled()
+  })
+
+  it('[RN-PAG-02] más que el saldo no se envía y lo explica', async () => {
+    await db.pedidos_venta.put(conCobro())
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
+    escribir(/Valor del cobro/, '23001')
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText(/saldo/i, { selector: 'p, span' })).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+  })
+
+  it('[RN-PAG-02] E_SOBREPAGO del servidor sale en el panel, no cambia el pedido y pide un pull', async () => {
+    await db.pedidos_venta.put(conCobro())
+    srv.manejadores['pago.cobrar'] = () => ({ status: 'error', error: { codigo: 'E_SOBREPAGO', mensaje: 'E_SOBREPAGO: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
+    fireEvent.click(boton('Guardar cobro'))
+    const panel = await screen.findByRole('form', { name: 'Cobro' })
+    expect(await within(panel).findByText(/otro socio ya cobró/i)).toBeInTheDocument()
+    expect(await cobros()).toEqual(['g1'])
+    expect(refrescar).toHaveBeenCalled()
+  })
+
+  it('[D-009] sin conexión no envía nada', async () => {
+    await db.pedidos_venta.put(conCobro())
+    sinRed()
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+  })
+
+  it('reintentar tras perder la respuesta reusa el id del pago y el op_id: no cobra dos veces', async () => {
+    await db.pedidos_venta.put(conCobro())
+    srv.manejadores['pago.cobrar'] = (op) => ({ status: 'ok', resultado: { pago_id: (op.datos as { id: string }).id, saldo: 0 } })
+    srv.perderRespuesta = true
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
+    fireEvent.click(boton('Guardar cobro'))
+    await screen.findByText(/requiere conexión|no se pudo/i)
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText('Cobro registrado.')).toBeInTheDocument()
+    const [a, b] = enviadas()
+    expect(b?.op_id).toBe(a?.op_id)
+    expect((b?.datos as { id: string }).id).toBe((a?.datos as { id: string }).id)
+    expect(srv.aplicadas.size).toBe(1)
+  })
+
+  it('sin saldo no ofrece «Registrar cobro»', async () => {
+    await db.pedidos_venta.put(conCobro({ pagos: [{ id: 'g1', direccion: 'cobro', valor: 33000, medio: 'nequi', fecha: '2026-12-03T10:00:00Z' }] }))
+    montar()
+    await screen.findByText('Cafetería La Plaza')
+    expect(screen.queryByRole('button', { name: 'Registrar cobro' })).toBeNull()
   })
 })
