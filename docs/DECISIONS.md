@@ -30,7 +30,7 @@ La migración `0001` implementa el flujo anterior (despacho y entrega). Como **n
 
 ## D-005 · Todo es de contado y en su totalidad — 2026-11-17
 
-**Decisión (socios):** no se vende nada a crédito; las compras también se pagan al momento y completas. Por eso un pedido solo se finaliza con el **saldo en 0** (RN-VEN-05) y la acción "Registrar cobro y finalizar" hace ambas cosas en un solo paso. Reemplaza la suposición anterior (antes P-004). Las columnas de crédito del modelo siguen existiendo pero no tienen interfaz.
+**Decisión (socios):** no se vende nada a crédito; las compras también se pagan al momento y completas. Por eso un pedido solo se finaliza con el **saldo en 0** (RN-VEN-05) y la acción "Registrar cobro y finalizar" hace ambas cosas en un solo paso (*precisado por D-027: el botón envía dos ops en orden; si la finalización falla, el cobro queda*). Reemplaza la suposición anterior (antes P-004). Las columnas de crédito del modelo siguen existiendo pero no tienen interfaz.
 
 ## D-006 · WhatsApp es asunto de la web; no hay parser — 2026-11-17
 
@@ -177,7 +177,7 @@ Se especificó (solo documentación) lo que el socio aprobó en D-015: el reembo
 6. **Quién:** cualquier miembro (L6, sin roles). Se guarda quién lo registró (`created_by`) y, si se indica, qué socio puso el dinero (`pagado_por`).
 7. **Sin reembolso:** no hay acción «condonar». Si los socios deciden quedarse con el dinero (p. ej. cliente que no devuelve mercancía), el aviso «por reembolsar» queda abierto. **Pregunta para el socio (P-008):** ¿hace falta una forma de cerrar ese aviso sin devolver dinero (nota o motivo), o basta con el aviso? Por defecto: basta con el aviso.
 8. **Contabilidad:** las ventas netas, el costo y la utilidad no cambian por el reembolso (un `devuelto`/`cancelado` ya no cuenta en `v_ventas_pedido`). El dinero devuelto se ve en la columna nueva `reembolsos` de `resumen_periodo`, informativa. Caso borde conocido: un pedido finalizado un mes y devuelto en otro desaparece de las ventas del mes de la finalización (comportamiento ya existente, E11).
-9. **Sobrepago:** un cobro que dejaría lo cobrado neto por encima del total se rechaza (`E_SOBREPAGO`); también un cobro en un PV `cancelado` (`E_ESTADO`) y un cambio de totales por debajo de lo cobrado. Los cobros siguen sin op propia (se registran por T-M4-06); el control vive en triggers de `0017`, así que vale para cualquier ruta.
+9. **Sobrepago:** un cobro que dejaría lo cobrado neto por encima del total se rechaza (`E_SOBREPAGO`); también un cobro en un PV `cancelado` (`E_ESTADO`) y un cambio de totales por debajo de lo cobrado. Los cobros siguen sin op propia (*actualizado: `pago.cobrar` llega con D-027, 0020*); el control vive en triggers de `0017`, así que vale para cualquier ruta.
 10. **Errores del reembolso:** no se edita ni se borra. Un reembolso equivocado es un caso manual fuera del MVP.
 11. **No se construye:** comprobante o documento de reembolso (sin consecutivo), reembolso con transferencia automática, crédito a favor del cliente, devolución parcial de ítems.
 
@@ -221,7 +221,7 @@ Con H1 se vio que un PR por tarea genera conflictos constantes (todas las tareas
 - **RN-PRE-02 corregida** en la SPEC: el servidor fija el precio con la lista vigente y avisa `PRECIO_CAMBIO`; ya no hay PV offline (D-009).
 - **Limpieza del caché local:** se hace al iniciar sesión con un usuario distinto del recordado (T-M2-04), no al cerrar sesión.
 - **Reembolsos (0017):** códigos `E_PAGO_INMUTABLE`, `E_TOTAL`, `E_ESTADO`, `E_SOBREPAGO`; el ID de la regla va en el mensaje, no como prefijo; los cobros de un PV `cancelado`/`devuelto` no se editan ni se borran.
-- **Diferido a su tarea:** «cobrar y finalizar» atómico (T-M4-05/06) y la subida de fotos (T-M2-08).
+- **Diferido a su tarea:** «cobrar y finalizar» atómico (T-M4-05/06; *resuelto en D-027: dos ops en orden, sin atomicidad*) y la subida de fotos (T-M2-08).
 
 ## Addendum D-015 · reembolsos (T-M1-17) — 2026-11-18
 
@@ -424,3 +424,155 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Sin gráfico de velas:** el negocio no tiene serie de apertura y cierre. Ventas contra costo va en área y lo demás en barras (RF-DSH-02/03). El tablero muestra estados vacíos hasta que existan ventas (T-M7 conecta los datos).
 - **Los íconos de la app (192, 512, maskable) ya eran idénticos a los de la web;** lo que no era el logo de marca era el dibujo de la maqueta. En T-D6 el `theme_color` pasó a café `#3A2418` y el `background_color` a papel `#FBF7EE`; se usan el `apple-touch-icon` y el `favicon.ico` de la web (el `.ico` entra al precaché).
 - **Orden:** release `release/diseno` con T-D1 a T-D6 (CAM-106 a CAM-111).
+
+## Nota T-M5-05 · pantallas de gastos (CAM-65) — 2026-11-20
+
+- **Alcance:** lista (`/gastos`, con el total del mes y los recientes, ⏳ en los que no se han subido) y formulario (`/gastos/nuevo`: categoría, valor, concepto opcional, fecha y foto del soporte opcional). Funciona sin conexión (D-009): sin señal se encola `gasto.registrar` con su fila local y se sube desde Pendientes. Cierra RF-PAG-03 en lo que toca al uso diario.
+- **Categorías:** Combustible, Empaques, Transporte, Alimentación y Otros. La columna `categoria` es texto libre en el servidor; la lista es de la interfaz y se puede ampliar sin migración. El «Transporte» de un gasto suelto o de una compra es válido; el flete de una venta va en `envio_costo` (RN-COS-04) y el servidor lo rechaza si el gasto está ligado a un pedido.
+- **Fuera de alcance por ahora:** vincular el gasto a un pedido u orden de compra y «quién pagó» (`pagado_por`): este último necesita los socios en el caché local, que `sync_pull` aún no trae. Se hace cuando exista la pantalla de la compra o del pedido y se anota aquí.
+- **Valor:** pesos enteros; se aceptan `45000`, `45.000` y `$ 45.000`. Un punto solo vale como separador de miles; decimales y signos se rechazan en la interfaz y en el servidor.
+- **Fecha:** hoy por defecto y no futura. El servidor tolera hasta mañana por el desfase de reloj; la interfaz es más estricta.
+- **Gastos de este teléfono (revisión, CAM-65):** `sync_pull` no trae gastos (PLAN §5.1), así que la lista y el total del mes solo reflejan los gastos creados en este dispositivo y por eso se rotulan «en este teléfono». Con conexión, el escritor no deja fila local, así que `GastoNuevo` la guarda al confirmar el servidor (mismo `id`, sin marca de pendiente); sin conexión la deja el escritor con ⏳. Las cifras de todos los socios y dispositivos las da `resumen_periodo` en el tablero (T-M7, CAM-70).
+- **Tope del valor:** 999.999.999 pesos por gasto, mensaje «El valor es demasiado grande.» (el servidor guarda `numeric(14,2)` y la interfaz usa enteros seguros).
+- **Foco:** tras un envío inválido, el foco va al primer campo con error (las categorías llevan al chip tabulable).
+
+## Nota T-M5-01 · pantalla «Nueva compra» (CAM-61) — 2026-11-20
+
+- **Alcance:** compra **inmediata** (la de finca: recepción total y un pago por el total exacto, en una sola op `orden_compra.registrar`) y **encargo** (solo la orden pedida, con fecha esperada). Proveedor existente o nuevo (`proveedor_nuevo`, con la misma op), artículos con cantidad (hasta 3 decimales) y costo unitario en pesos, lote y vencimiento cuando el artículo lo controla (RN-COM-02), medio de pago (efectivo, Nequi, Daviplata o transferencia) y foto del soporte. Funciona sin conexión (D-009, [E1]); un proveedor parecido a uno existente devuelve `revision` y se decide en Pendientes.
+- **Fuera de alcance por ahora:** la compra de apertura (inventario inicial, RN-COM-04), el crédito (D-005), «quién pagó», y la recepción o el pago parciales de un encargo, que van en el detalle de la orden (T-M5-02, CAM-62). El encargo se registra sin recepción ni pagos y, por eso, sin vencimiento.
+- **Reglas de la interfaz:** el costo unitario es mayor que cero (el servidor admite cero; se evita por error de digitación), un artículo no se repite en dos líneas (se suma la cantidad) y el total de una compra tiene tope (9.999.999.999). El total viaja con centavos porque el servidor exige que el pago sume **exactamente** el total (`E_PAGO`).
+- **Fila local:** sin conexión se guarda la orden en `ordenes_compra` (estado `recibida` o `pedida`) y, si es nuevo, el proveedor en `terceros`, con ⏳. Con conexión el siguiente pull las trae (`sync_pull` sí incluye órdenes y terceros).
+- **Compras (`/compras`):** sigue «llega pronto» (la lista y el detalle son T-M5-02) pero ya ofrece el botón «Nueva compra».
+- **Revisión (CAM-61):**
+  - **Total exacto.** El servidor suma `round(cantidad × costo, 2)` **por línea** (`oc_recalcular`) y una compra inmediata exige que el pago sume exactamente eso (`E_PAGO`). El cliente calcula igual, con enteros (cantidad en milésimas, mitad hacia arriba) y no en coma flotante; una prueba de paridad con propiedades lo compara contra Postgres real (PGlite). Con la coma flotante, `1,005 × 1` daba 1,00 contra 1,01 del servidor.
+  - **Cantidades.** La coma es el decimal. Un punto seguido de tres dígitos es separador de miles (`1.500` = 1500, como se muestra) salvo que el primer grupo empiece en cero (`0.500` = 0,5). Bajo el campo se lee cómo se interpretó, con la unidad del artículo («Se registrará: 1.500 und»). Tope de 999.999 por línea.
+  - **Fila local con revisión.** Si el proveedor nuevo se parece a uno existente, la op queda en `revision` con sus filas ⏳ (la orden y el proveedor provisional). Al resolverse con «usar el existente», `completar` borra el proveedor provisional y reapunta la orden al existente; con «crear igual» solo quita la marca. Esto corrige también a `tercero.crear`, que dejaba un tercero fantasma desde T-M3-01.
+  - **Fila local de la orden** con la forma de `sync_pull`: ítems con `cantidad_recibida`, `recepciones` con sus ítems y pagos, para el detalle de la compra (T-M5-02).
+  - **Datos que cambian.** Un proveedor o artículo elegido que desaparece o deja de estar activo se frena en pantalla con un mensaje claro; si no se puede leer el catálogo o los proveedores, se avisa.
+
+## D-018 · Operaciones posteriores de la orden de compra — 2026-11-20
+
+- **Hallazgo (al empezar T-M5-02, CAM-62):** el servidor solo tenía `orden_compra.registrar`. Recibir después un encargo, pagar y cancelar no tenían operación, aunque RF-COM-03 promete la recepción posterior sin conexión. Escribir directo en las tablas rompe la regla 4 (una sola ruta de escritura).
+- **Decisión:** tres operaciones, con la migración `0018` (T-M1-19, CAM-112). `recibir` y `pagar` funcionan sin conexión (son parte de «la compra» de D-009); `cancelar` requiere conexión. Contratos en `PLAN.md` §4.3.
+- **Reglas simples, elegidas por KISS tras la revisión EGM** (`docs/revisiones/spec/CAM-112-*`):
+  - Se recibe una orden `pedida` o `recibida_parcial`.
+  - Se paga toda orden no cancelada y que no sea de apertura, sin pasar del total. Puede quedar saldo (el modelo ya lo soporta, como en `registrar`).
+  - Se cancela solo una `pedida`, con motivo. Los pagos ya registrados se quedan: el dinero salió. Así un encargo sin recibir se puede cancelar aunque tenga pagos.
+  - Las tres bloquean la orden (`for update`) antes de validar: dos teléfonos no pueden pagar de más ni recibir doble.
+  - La fecha es la del hecho: la manda el cliente (`AAAA-MM-DD` de Bogotá, patrón de 0017); si falta, `now()`.
+- **Fuera de alcance, anotado:**
+  - Los pagos de una orden cancelada, o aún `pedida`, no aparecen en `v_cuentas_por_pagar` ni en `resumen_periodo`, que solo cuentan órdenes recibidas. Ya ocurre con los encargos con anticipo creados por `registrar`.
+  - Ticket [CAM-113](https://linear.app/caminocol/issue/CAM-113): informe y devolución de esos pagos (regla de negocio por decidir). Mientras tanto T-M5-02 avisa en la UI al cancelar una orden con pagos.
+  - Un encargo recibido a medias que nunca se completa sigue contando como «en camino». Hace falta una forma de cerrarlo (otro ticket).
+  - El código de lote usa 4 caracteres del id y la fecha de subida (defecto previo de 0001; otro ticket).
+  - El sobrepago se compara con la suma de los valores tal cual llegan, sin redondear a 2 decimales (`pagos.valor` es `numeric(14,2)`): con entradas de más de 2 decimales puede pasar un centavo. La UI no las produce; deuda aceptada (EGM de CAM-112, [P3] contestado).
+  - La validación de recepción y pago está repetida en 0008, 0012 y 0018: se acepta para no tocar `registrar` en esta tarea.
+- **Carrera entre dispositivos:** si un teléfono sin señal recibe o paga una orden que otro socio canceló, al subir el servidor responde `E_ESTADO`. Se resuelve así: descartar la op en Pendientes y, si la mercancía llegó, registrar una compra nueva. T-M5-02 evita el caso común: no ofrece «Cancelar» si la orden tiene operaciones pendientes en ese teléfono.
+- **Orden de construcción:** T-M1-19 (servidor) antes de T-M5-02 (lista y detalle de compras).
+
+## D-019 · Lista y detalle de compras (T-M5-02, CAM-62) — 2026-11-26
+
+- **Qué se construyó:** `/compras` (lista, la más reciente primero) y `/compras/:id` (detalle) con recibir, pagar y cancelar sobre las ops de D-018. Sin cambios de servidor, spec ni plan: usa RF-COM-03/05/08, RN-COM-01/02/03 y [E8] tal como estaban.
+- **Lo pendiente de subir cuenta como hecho.** Las ops posteriores no marcan `_pendiente` la orden (PLAN §4.3), así que la vista suma lo que hay en la outbox para esa orden (recibido y pagado). Así el límite de recepción y el saldo ya descuentan lo guardado en el teléfono y no se repite. Cuentan también las ops en error o revisión: siguen en la cola hasta resolverlas.
+- **Cancelar** solo se ofrece en `pedida`, sin recepciones y sin ops sin subir de esa orden en este teléfono (la carrera de D-018). Con pagos, avisa que no se devuelven (CAM-113). Sin conexión responde «Requiere conexión» y no encola.
+- **Tras aplicar en línea** se actualiza la fila local de la orden (estado, recibido, pagos) para que la pantalla lo muestre sin esperar al siguiente pull; `sync_pull` la pisa con lo del servidor.
+- **Límite conocido:** el valor del pago es en pesos enteros (RN de moneda). Si el saldo trae centavos (cantidad con decimales × costo), el último centavo no se puede pagar desde la pantalla. No ocurre con las compras de hoy; se anota por si aparece.
+- **Compra aún sin subir:** una orden registrada sin señal (`_pendiente` o con su `orden_compra.registrar` en la outbox) no ofrece recibir, pagar ni cancelar: el servidor aún no la conoce y respondería `E_REF`. La pantalla pide subirla primero en Pendientes.
+- **Fila local al aplicar:** el cambio se suma a la fila que haya en Dexie en ese momento (transacción que la relee), no a la copia del render, para no pisar un pull que llegó mientras se esperaba al servidor. Si no se puede guardar, la pantalla lo dice y pide «Actualizar»; no se reenvía.
+- **Límite conocido (EGM de CAM-62):** al subir una op desde Pendientes, la outbox la borra y la fila local se pone al día con el pull que lanza la misma pantalla de Pendientes. Si ese pull falla justo entonces, la vista vuelve un momento a los valores viejos de recibido y pagado hasta el siguiente pull; el servidor sigue frenando todo exceso (`E_SOBRE_RECEPCION`, `E_PAGO`).
+
+## D-020 · Decidir un posible duplicado al crear un tercero (T-M3-02, CAM-51) — 2026-11-26
+
+- **Hallazgo:** el servidor ya detecta el parecido (`detectar_duplicados_tercero`, 0007) y la op vuelve en `revision`. Pero un **cliente** (solo con conexión, D-009) no se encola: la pantalla decía «vuelve a intentar» y reintentar devolvía la misma revisión, sin forma de crearlo. Un proveedor quedaba en Pendientes, con la decisión en otra pantalla.
+- **Decisión:** el aviso es la respuesta de revisión del servidor, sin contrato nuevo (PLAN §5.2: «UI de decisión; reenviar con resolucion»). No hay una consulta previa aparte: la fuente única es el servidor, sin portar la similitud de trigramas al cliente.
+  - **Proveedor** (la op ya está en la cola en `revision`): «Usar a …» o «Crear de todos modos» escriben la `resolucion` en esa op y la suben al instante; «Decidir después en Pendientes» deja todo como estaba.
+  - **Cliente** (nada guardado): «Abrir a …» lleva a la ficha del existente; «Crear de todos modos» reenvía el alta con `resolucion: crear_igual`. La foto se guarda con la op que sí crea al tercero.
+  - Sin conexión no hay aviso previo (el servidor no responde); se resuelve al subir en Pendientes, como en [E14].
+- **Sin cambios** en SPEC, PLAN ni servidor.
+- **Foto del proveedor en revisión (EGM de CAM-51):** con la op en revisión la foto no se guarda hasta decidir. «Crear de todos modos» la guarda con el tercero creado; «Usar a …» la descarta y lo avisa (el existente no se modifica). «Decidir después en Pendientes» tampoco la conserva: la foto se vuelve a elegir.
+
+## D-021 · Editar y borrar terceros (T-M3-03, CAM-52) — 2026-12-01
+
+- **Vía de escritura:** `UPDATE` directo con RLS, solo online, igual que el catálogo (PLAN §2 principio 3 y §4.5). Sin op en `aplicar_ops` ni migración: nada de esto se encola (D-009).
+- **Reglas** (SPEC RF-TER-06, E19): edición de todos los datos de contacto y los roles con las validaciones del alta; nunca sin rol; cliente exige consentimiento y este no se borra; documento repetido (`23505`) se rechaza con mensaje.
+- **Borrar es lógico** (`deleted_at`) y se permite aunque el tercero tenga pedidos o compras, con confirmación: no rompe referencias y los documentos son inmutables (RN-DOC-02). Se descartó bloquear por pedidos abiertos: para dejar de venderle a alguien basta con que no salga en los selectores.
+- **Hallazgo:** `useTerceros` devolvía también los borrados. Se filtran en la lista, el detalle y los selectores que lean terceros (el catálogo y compras ya filtraban `deleted_at`).
+- **Sin conexión o ⏳ sin subir:** no se edita ni se borra.
+- **Alternativas descartadas (EGM de CAM-52):** una op `tercero.editar` en `aplicar_ops` (contrato, migración y outbox para algo que nunca se encola); un trigger `BEFORE UPDATE` que proteja consentimiento y rol (migración nueva para dos socios de confianza; se reabre si los socios lo piden); «archivar» con restaurar (el índice único del documento chocaría con un duplicado).
+- **Datos desactualizados:** la edición envía solo las columnas que el usuario cambió y nunca `consentimiento_*` ni `lista_precio_id`; «nunca sin rol» y «el consentimiento no se borra» son reglas de la app (el servidor solo impone la CHECK de rol de 0001).
+- **Históricos:** pedidos y compras leen al tercero actual; solo `documentos` guarda copia. El detalle de un tercero borrado sigue siendo alcanzable desde un pedido y los selectores no lo ofrecen.
+- **Riesgos aceptados:** límites en SPEC L9 (supresión definitiva manual, sin revisar duplicados al editar, gana el último que guarda, `E_REF` en una compra encolada).
+- **Revisión EGM:** informes en `docs/revisiones/spec/CAM-52-*`. Sin Blocker; los diez Major se cierran con este conjunto mínimo. Quedan fuera por sobreingeniería: partir RF-TER-06 en tres, E19a..d, trigger, op `tercero.editar`, restaurar y revocación del consentimiento.
+- **Lo guardado se ve al instante (EGM de CAM-52):** tras un `UPDATE` aceptado, la edición o el borrado se aplican a la fila local y el pull se pide en segundo plano solo para reconciliar (`actualizar()` no avisa si falla). El detalle sigue a Dexie en vivo. Solo viajan las columnas de una lista blanca.
+- **`productos_ofrecidos` no se limpia al quitar el rol proveedor:** editar no destruye datos, igual que el consentimiento; el detalle lo sigue mostrando.
+
+## D-022 · Pantalla «Nuevo pedido» (T-M4-02, CAM-56) — 2026-12-02
+
+- **Sin cambios** en SPEC, PLAN ni servidor: `pedido_venta.crear` (0010) ya cumple RF-VEN-01/02/03/08. Solo con conexión (D-009): nunca se encola.
+- **Cliente:** buscador local de clientes vivos (nombre, teléfono o documento) y toque sobre el resultado. «Cliente nuevo» pide nombre, teléfono y consentimiento (RF-TER-05); la dirección de entrega se pide en el pedido, no en el cliente. Si el servidor devuelve un posible duplicado (`revision`), se decide en la pantalla («Usar a …» o «Crear de todos modos») y se reenvía con `resolucion` dentro de `cliente_nuevo`; no se guarda nada antes.
+- **Ítems (RNF-UX-05):** el catálogo activo se muestra como botones «Agregar …»: un toque agrega el artículo con cantidad 1 y otro toque suma 1. Cantidad y descuento % se editan en la línea. Con cliente existente y 3 ítems a precio de lista son 6 acciones: buscar, elegir cliente, 3 artículos y «Crear pedido».
+- **Precio:** vista previa con `precioPara` (lista del cliente, con respaldo en la pública, escalón por cantidad). Sin precio no se puede agregar el artículo (`E_PRECIO` en el servidor). Al cambiar el cliente se recalculan los precios. El servidor decide el precio real y avisa `PRECIO_CAMBIO`.
+- **Totales:** vista previa con `calcularTotales`; si el descuento global supera el subtotal, no se envía (RF-VEN-03).
+- **Valores por defecto:** origen WhatsApp (el caso de E3; también `web` y `manual`), entrega `transportadora`, envíos en 0. Dirección y municipio de entrega parten de los del cliente.
+- **Resultado:** el pedido nace `recibido` y se acepta aunque falte stock ([E5]); las advertencias `STOCK` y `PRECIO_CAMBIO` se muestran en lenguaje claro. Se escribe una fila local en `pedidos_venta` con la forma del pull (ítems embebidos) para verlo al instante, y el pull corre en segundo plano (lección de D-021). Sin conexión dice «Requiere conexión» y conserva lo escrito.
+- **Un intento, un `op_id` (EGM de CAM-56):** con señal mala el servidor puede aplicar el pedido y perderse la respuesta (el escritor lo ve como falta de red). El reenvío del mismo pedido (misma firma del formulario) usa el mismo `op_id`, los mismos ids y la misma hora, y el servidor contesta `ya_aplicada`; cualquier cambio del formulario es un intento nuevo. `OpNueva` gana un `opId` opcional. El aviso dice «puede que el pedido ya se haya creado» y no «no se guardó nada».
+- **Fila local completa:** el pedido local lleva `fecha`, no lleva `updated_at` (así el pull puede sobrescribirlo), usa los precios vigentes que avisó el servidor y el cliente nuevo también queda en `terceros`.
+- **Catálogo:** un artículo necesita precio para 1 unidad para poder agregarse con un toque; un artículo cuyo único precio empieza en una cantidad mínima mayor aparece «Sin precio».
+- **Límite del escritor:** con un 401 el escritor lanza el mismo `RequiereConexionError` y el aviso dice «Requiere conexión»; distinguir la sesión vencida exige cambiar el escritor (también afecta a los clientes de D-020).
+
+## D-023 · T-M4-05 se parte en 05a y 05b; orden de ventas de H3 — 2026-12-02
+
+- **Por qué:** el detalle del pedido junta confirmar, cancelar, devolver, envío, historial, edición de ítems y «Registrar cobro y finalizar». Con TDD y EGM por tarea, una sola tarea con todo es difícil de revisar (los hallazgos de CAM-51, 52 y 56 salieron de rondas sobre tareas mucho más pequeñas).
+- **T-M4-05a (CAM-58):** detalle, confirmar, cancelar y devolver con motivo, envío, historial y edición de ítems (RF-VEN-10).
+- **T-M4-05b (CAM-114):** «Registrar cobro y finalizar» (RN-VEN-05, E4, E5). Depende de 05a y de T-M4-06, con el que comparte el formulario de cobro.
+- **RF-VEN-10** (editar ítems de un pedido ya creado) figuraba en T-M4-02 pero T-M4-02 solo crea el pedido: pasa a 05a.
+- **Orden de ventas:** T-M4-04 (CAM-57, lista) → T-M4-05a (CAM-58) → T-M4-06 (CAM-59) → T-M4-05b (CAM-114) → T-M4-08 (CAM-98, reembolso) → T-M5-03 (CAM-63) → T-M4-07 (CAM-60, documentos y PDF) → T-M5-04 (CAM-64). El spike de iOS (CAM-84) se hace antes de T-M4-07.
+
+## D-024 · Lista de pedidos de venta (T-M4-04, CAM-57) — 2026-12-02
+
+- **Sin cambios** en SPEC, PLAN ni servidor. Lista **local** sobre Dexie (`pedidos_venta` con ítems y pagos embebidos): funciona sin conexión y el pedido que crea T-M4-02 aparece al instante (D-022).
+- **Alcance de los datos:** la lista muestra lo que hay guardado en el teléfono (abiertos y finalizados recientes, PLAN §5); la pantalla lo dice sin prometer una ventana exacta de días. Los pedidos con `deleted_at` no salen. Lo más viejo se consulta cuando haya vista bajo demanda; no es de esta tarea.
+- **Vistas** = atajos sobre el filtro de estado, con contador: **Todos**, **Por confirmar** (`recibido`) y **Esperando pago** (`confirmado`, con el saldo por cobrar). Filtros: estado, origen, búsqueda por cliente (nombre, teléfono o documento, sin tildes) y rango de fechas por día de Bogotá. Orden: la más reciente primero; sin fecha, al final.
+- **Fila:** cliente, total, estado, fecha y origen; el saldo (`total − cobrado neto`, RN-PAG-01) solo en pedidos `confirmado`. Un cliente borrado conserva su nombre (históricos, D-021).
+- **Detalle:** cada fila enlaza a `/ventas/:id`, que hasta T-M4-05a (CAM-58) muestra «llega pronto» con «Volver» a `/ventas`.
+- **Robustez:** una fila local incompleta (sin ítems, pagos, total o fecha) nunca tira abajo la lista; `total` y `valor` de pagos solo cuentan si son números de verdad. Si los clientes no se pueden leer, la pantalla lo avisa y la búsqueda por cliente se desactiva; «Desde» posterior a «Hasta» también se avisa.
+
+## D-025 · Ops de pedido de venta en el servidor (T-M1-20, CAM-115) — 2026-12-06
+
+- **Hallazgo** al empezar T-M4-05a (CAM-58): `aplicar_ops` solo tiene `pedido_venta.crear` para ventas y la 0013 cerró la escritura directa. Sin op no hay forma de confirmar, cancelar, devolver ni finalizar un pedido, ni de editar sus ítems o su envío. Las tareas de servidor (T-M1-xx) no lo cubrían; sí lo hicieron para compras (T-M1-19, D-018).
+- **Decisión:** nueva tarea T-M1-20 antes de T-M4-05a, con la migración `0019` y tres ops (`cambiar_estado`, `editar_items`, `editar_envio`), contrato en PLAN §4.3. T-M4-05a queda solo con la pantalla.
+- **`finalizado` entra ya en `cambiar_estado`** aunque su pantalla es de T-M4-05b (CAM-114): el servidor decide (regla 3) y así no hace falta una `0020` solo para eso. T-M4-05b no cambia el servidor.
+- **Solo con conexión** (D-009), igual que `pedido_venta.crear`.
+- **Valores por defecto tomados (a revisar):** (a) `editar_items` **reemplaza** la lista completa y el servidor recalcula precios con `precio_para` (el precio del cliente solo da la advertencia `PRECIO_CAMBIO`); (b) en `finalizado` solo se completan `transportadora` y `guia` (RN-VEN-03); (c) `devuelto` y `cancelado` aceptan cobros previos sin cambiar de estado (RN-VEN-02).
+- **Revisión `egm-review` (2026-12-06, informes en `docs/revisiones/plan/cam-115-ops-pedido/`):** sin Blockers de diseño; el contrato quedó reescrito en PLAN §4.3. Valores por defecto tomados, **a revisar por el socio**:
+  - `cambiar_estado` **no** recibe `entrega_tipo` ni `envio_costo`: la pantalla llama `editar_envio` y luego `cambiar_estado` (una responsabilidad por op). `E_ENVIO` se evalúa sobre lo guardado.
+  - Los triggers de 0001/0011/0015/0017 se quedan como **red de seguridad**; 0019 no los reemplaza. La op valida antes solo para dar un código estable (`E_ENVIO`, `E_PAGO`, `E_STOCK`, `E_TOTAL`).
+  - `editar_items` **reemplaza** la lista (ids estables para la UI) y valida el total y el descuento sobre el resultado final; escribe insertar, actualizar, borrar. **Reprecio parcial:** los ítems que mantienen artículo y cantidad conservan `precio_lista` y `tasa_impuesto`; un pedido ya aceptado no cambia de precio por editar otro ítem. `articulo_id` repetido se rechaza (el escalón D-007 queda intacto). Un `id` desconocido es un ítem nuevo (como `crear`).
+  - Aviso `STOCK` de `editar_items`: `v_stock.faltante > 0` del artículo tocado, una sola regla para `recibido` y `confirmado`.
+  - `editar_envio`: por presencia de la clave; en `finalizado` solo `transportadora` y `guia`, y mandar `entrega_tipo`, `envio_costo` o `envio_cobrado` da `E_ESTADO` aunque el valor sea igual.
+  - **Límites declarados:** un pedido pagado no baja de total (el reembolso solo existe en `cancelado`/`devuelto`, RN-PAG-03); un reintento concurrente de `cambiar_estado` puede dar `E_ESTADO` (la PWA lo trata como éxito si el pedido ya está en el estado pedido); la op es la vía única por convención y la RLS aún permite escritura directa a un miembro (la 0013 no la cerró).
+  - **No se hace (CONTEST):** control de versión (`updated_at_esperado`; dos socios, gana la última); ops para dirección, municipio, fecha estimada, notas o cliente (será otra op si la pantalla las pide); advertencias y saldo en la salida de `cambiar_estado` (la pantalla lee `v_stock` y `v_por_reembolsar`); auditoría de ediciones; reemplazar triggers en 0019; revocar `EXECUTE` a `authenticated` (mismo patrón que 0010 y 0018); copiar la decisión D-009 dentro del contrato.
+  - **Alternativas descartadas:** una sola `pedido_venta.actualizar` (mezcla estado, ítems y envío con reglas distintas) y ops por ítem (`agregar_item`, `quitar_item`, `cambiar_cantidad`: más viajes y más estados intermedios con el anticipo). Duplicación de la lógica de precios de 0010: **deuda consciente** (como 0018); no se toca `op_pedido_venta_crear`.
+- **Revisión `egm-lite` de la implementación (2026-12-06):** 3 hallazgos, los 3 corregidos con TDD (`docs/revisiones/tareas/CAM-115-egm-lite.md`). P1: las actualizaciones de ítems van en una sola sentencia `UPDATE … FROM unnest` (antes, un `E_TOTAL` falso con ítems que suben y bajan a la vez). P2: `NaN` se rechaza en todo campo numérico. P3: `cantidad` y `descuento_pct` se redondean a lo que guarda la columna antes de calcular.
+
+
+## D-026 · Detalle del pedido de venta (T-M4-05a, CAM-58) — 2026-12-07
+
+- **Qué:** la pantalla `/ventas/:id` lee el pedido de Dexie (ítems y cobros vienen embebidos en `sync_pull`) y cada cambio es una op de T-M1-20, **solo con conexión** (D-009, `soloEnLinea`). Sin conexión no se envía ni se encola nada: se avisa. Acciones por estado: `recibido` confirma, edita ítems y envío y cancela; `confirmado` edita ítems y envío y cancela; `finalizado` devuelve y completa transportadora y guía; `cancelado` y `devuelto` solo se leen. «Finalizar» y el cobro quedan para T-M4-05b y T-M4-06.
+- **Historial (RF-VEN-07):** `sync_pull` no trae `eventos_estado`. Valor por defecto: una consulta puntual en línea a esa tabla (RLS de socios) al abrir el detalle y tras cada cambio; sin conexión el bloque dice que necesita conexión y el resto del detalle sigue. **No** se cambia `sync_pull`. Alternativa descartada por ahora: añadir los eventos al pull (migración y contrato nuevos). A revisar por el socio si se quiere el historial sin conexión.
+- **Edición de ítems:** la pantalla manda la lista completa (con `id` en los existentes) y **sin precios**; el servidor reprecia (D-025). La fila local se actualiza con los totales e ids que contesta el servidor y el pull trae los precios de los ítems nuevos o cambiados.
+- **Cancelar y devolver (RNF-UX-03):** piden motivo y un botón de confirmación aparte; con cobros avisan que el dinero no se devuelve solo y queda por reembolsar (RN-PAG-06). Confirmar un pedido es reversible (se puede cancelar), así que no pide confirmación extra.
+- **Revisión:** ver la línea siguiente.
+- **Revisión `egm-lite` de la implementación (2026-12-07):** 11 hallazgos, 8 corregidos con TDD y 3 contestados (`docs/revisiones/tareas/CAM-58-egm-lite.md`). Los de más peso: el reintento reutiliza el `op_id` del intento; el panel de envío arma su diff contra el pedido que vio al abrirse; `E_ESTADO`/`E_REF` refrescan la pantalla.
+
+## D-027 · Op `pago.cobrar` en el servidor (T-M1-21, CAM-116) — 2026-12-07
+
+- **Hallazgo:** al empezar T-M4-06 (CAM-59) se vio que el servidor no tiene ninguna op para registrar un cobro: solo `pago.reembolsar` (0017). Los cobros se insertaban por SQL o PostgREST directo en las pruebas. Es el mismo caso de D-025 (la spec decía «cobros» sin la op que los escribe) y, como allá, la regla 4 (una sola ruta de escritura) obliga a hacerla antes de la pantalla.
+- **Decisión (aprobada por el socio el 2026-12-08):** migración `0020` con `pago.cobrar`, con la forma de `pago.reembolsar` pero reutilizando `pv_op_bloquear`, `pv_cobrado_neto` (0019) y `oc_fecha_hecho` (0018): solo con conexión (D-009), pedido en `recibido` o `confirmado`, valor entero > 0, medio válido, `E_SOBREPAGO` si el cobrado neto pasa del total, sin cambiar estado ni stock. Contrato en PLAN §4.3.
+- **Fuera de alcance:** «cobrar y finalizar» en una sola llamada (la pantalla envía las dos ops en orden; si el cobro se aplica y la finalización falla, el pedido queda confirmado con el cobro, que es un estado válido); foto del comprobante (`soporte_path`), que no está en el MVP de cobros.
+- **Alternativas descartadas:** (a) una op genérica `pago.registrar` con `direccion`: mezcla en una función las reglas distintas de cobro y reembolso; (b) una op atómica `cobrar_y_finalizar` o un cobro dentro de `cambiar_estado`: acopla dos responsabilidades (criterio de D-025) y un `E_STOCK` o `E_ENVIO` deshace un cobro de dinero que sí entró; (c) seguir insertando en `pagos` directo bajo RLS: sin idempotencia por `op_id` ni código de error estable.
+- **Socio (2026-12-08):** acepta que «Registrar cobro y finalizar» sea un solo botón con dos ops en orden; si la finalización falla, el cobro queda y el pedido sigue `confirmado` con «Finalizar» disponible. SPEC RF-PAG-01 actualizado.
+- **`pagado_por`** en un cobro significa «socio que recibió el dinero» (quién tiene el efectivo); vacío = ausente.
+- **Deuda:** `pago.reembolsar` (0017) acepta `'-infinity'` como fecha y `NaN` como valor; se corrige en una migración posterior, no en 0020.
+- **Revisión `egm-review` (2026-12-08):** 5 etapas en `docs/revisiones/plan/cam-116-pago-cobrar/`; triage en `goldfish_review_report.md`, aplicado a PLAN §4.3, SPEC RF-PAG-01 y esta nota.
+- **Orden:** T-M1-21 (CAM-116) → T-M4-06 (CAM-59) → T-M4-05b (CAM-114).

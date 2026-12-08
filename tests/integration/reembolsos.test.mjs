@@ -89,4 +89,30 @@ await test('[RN-PAG-02] dos cobros simultáneos del último saldo: uno entra y e
   }
 });
 
+console.log('\n[RF-PAG-01] pago.cobrar simultáneo sobre el último saldo (T-M1-21)');
+
+const cobro = (p, valor = 20000) => ({ op_id: uuid(), tipo: 'pago.cobrar', datos: { pedido_id: p, valor, medio: 'efectivo' } });
+// PV de 20.000 confirmado y SIN cobros (pedidoListo ya cobra: no sirve aquí).
+const pedidoSinCobro = async () => {
+  const art = await articuloConStock(admin, 1);
+  const p = (await admin.query(`insert into pedidos_venta (cliente_id, entrega_tipo) values ($1,'recoge') returning id`, [cli])).rows[0].id;
+  await admin.query(`insert into pedidos_venta_items (pedido_id, articulo_id, cantidad, precio_lista, precio_unitario) values ($1,$2,1,20000,20000)`, [p, art]);
+  await admin.query(`update pedidos_venta set estado='confirmado' where id=$1`, [p]);
+  return p;
+};
+
+await test('[RF-PAG-01][RN-PAG-02] 10 rondas de pago.cobrar simultáneo por aplicar_ops (dos socios): un ok y un E_SOBREPAGO; neto = total', async () => {
+  for (let ronda = 1; ronda <= 10; ronda++) {
+    const p = await pedidoSinCobro();
+    const [a, b] = await Promise.all([aplicarOps(socioA.token, [cobro(p)]), aplicarOps(socioB.token, [cobro(p)])]);
+    assert.equal(a.status, 200, JSON.stringify(a.json)); assert.equal(b.status, 200, JSON.stringify(b.json));
+    const rs = [a.json.resultados[0], b.json.resultados[0]];
+    assert.equal(rs.filter((r) => r.status === 'ok').length, 1, `ronda ${ronda}: ${JSON.stringify(rs)}`);
+    const ko = rs.filter((r) => r.status === 'error');
+    assert.equal(ko.length, 1, `ronda ${ronda}`);
+    assert.equal(ko[0].error.codigo, 'E_SOBREPAGO', `ronda ${ronda}`);
+    assert.equal(await netoDe(p), 20000, `ronda ${ronda}`);
+  }
+});
+
 await admin.end();

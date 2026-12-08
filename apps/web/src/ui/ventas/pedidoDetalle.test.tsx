@@ -1,0 +1,386 @@
+// Pantalla «Detalle del pedido» (T-M4-05a, CAM-58, D-026). RF-VEN-05/07/10, RN-VEN-01/02/04, RN-PAG-06, RNF-UX-03, [E11], D-009.
+// Todo cambio es una op de T-M1-20 y solo con conexión. Datos ficticios.
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import type { CatalogoApi } from '../../application/catalogo/catalogoApi'
+import { CatalogoProvider } from '../../application/catalogo/contexto'
+import { CaminoDB } from '../../infra/db/db'
+import type { EventoPedido } from '../../infra/supabase/historial'
+import { crearPendientesService } from '../../infra/sync/pendientesService'
+import { crearServidorSimulado, type ServidorSimulado } from '../../infra/sync/servidorSimulado'
+import { crearEscritor } from '../../infra/sync/writer'
+import { PendientesProvider } from '../pendientes/contexto'
+import { PedidoDetalle } from './PedidoDetalle'
+
+let db: CaminoDB
+let srv: ServidorSimulado
+let refrescar: Mock<() => Promise<void>>
+let historial: Mock<(id: string) => Promise<EventoPedido[]>>
+
+const pedido = (extra: Record<string, unknown> = {}) => ({
+  id: 'p1', cliente_id: 'c1', estado: 'recibido', origen: 'whatsapp', fecha: '2026-12-02T15:00:00Z',
+  subtotal: 28000, descuento_valor: 0, impuestos: 0, envio_cobrado: 5000, envio_costo: 8000, total: 33000,
+  entrega_tipo: 'transportadora', transportadora: 'Servientrega', guia: null, direccion_entrega: 'Calle 8 # 5-2', municipio_entrega: 'Zarzal',
+  items: [{ id: 'i1', pedido_id: 'p1', articulo_id: 'a1', cantidad: 2, precio_lista: 14000, descuento_pct: 0, precio_unitario: 14000, tasa_impuesto: 0 }],
+  pagos: [], ...extra,
+})
+
+beforeEach(async () => {
+  db = new CaminoDB('camino', { indexedDB: new IDBFactory(), IDBKeyRange })
+  srv = crearServidorSimulado()
+  refrescar = vi.fn(async () => {})
+  historial = vi.fn(async () => [{ id: 1, estado_anterior: null, estado_nuevo: 'recibido', motivo: null, creado_en: '2026-12-02T15:00:00Z' }])
+  await db.open()
+  await db.productos.put({ id: 'pr1', nombre: 'Café', activo: true })
+  await db.articulos.bulkPut([
+    { id: 'a1', producto_id: 'pr1', nombre: 'Café Villa Luz 250 g', unidad_inventario: 'und', activo: true, tasa_impuesto: 0 },
+    { id: 'a2', producto_id: 'pr1', nombre: 'Panela en bloque', unidad_inventario: 'und', activo: true, tasa_impuesto: 0 },
+    { id: 'a3', producto_id: 'pr1', nombre: 'Artículo retirado', unidad_inventario: 'und', activo: false, tasa_impuesto: 0 },
+  ])
+  await db.terceros.put({ id: 'c1', nombre: 'Cafetería La Plaza', roles: ['cliente'], es_cliente: true })
+  await db.pedidos_venta.put(pedido())
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  db.close()
+})
+
+function montar(id = 'p1') {
+  const servicio = crearPendientesService({ db, api: srv })
+  const escritor = crearEscritor({ db, api: srv, enLinea: () => true })
+  return render(
+    <CatalogoProvider db={db} api={{} as unknown as CatalogoApi} refrescar={refrescar}>
+      <PendientesProvider db={db} servicio={servicio} escritor={escritor}>
+        <MemoryRouter initialEntries={[`/ventas/${id}`]}>
+          <Routes>
+            <Route path="/ventas" element={<p>Pantalla de ventas</p>} />
+            <Route path="/ventas/:id" element={<PedidoDetalle leerHistorial={historial} />} />
+          </Routes>
+        </MemoryRouter>
+      </PendientesProvider>
+    </CatalogoProvider>,
+  )
+}
+const boton = (n: string | RegExp) => screen.getByRole('button', { name: n })
+const escribir = (etiqueta: RegExp | string, valor: string) => fireEvent.change(screen.getByLabelText(etiqueta), { target: { value: valor } })
+const enviadas = () => srv.llamadas.flat()
+const estadoLocal = async () => (await db.pedidos_venta.get('p1'))?.['estado']
+const sinRed = () => vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+
+describe('[RF-VEN-07] contenido del detalle', () => {
+  it('cliente, estado, total, ítems con su nombre, envío, cobros e historial', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'confirmado', pagos: [{ id: 'g1', direccion: 'cobro', valor: 10000, medio: 'nequi', fecha: '2026-12-03T10:00:00Z' }] }))
+    historial.mockResolvedValue([
+      { id: 1, estado_anterior: null, estado_nuevo: 'recibido', motivo: null, creado_en: '2026-12-02T15:00:00Z' },
+      { id: 2, estado_anterior: 'recibido', estado_nuevo: 'confirmado', motivo: null, creado_en: '2026-12-02T16:00:00Z' },
+    ])
+    montar()
+    expect(await screen.findByText('Cafetería La Plaza')).toBeInTheDocument()
+    expect(screen.getByText('Confirmado', { selector: 'span' })).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Total del pedido')).getByText(/33\.000/)).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Saldo por cobrar')).getByText(/23\.000/)).toBeInTheDocument()
+    expect(screen.getByText(/2 × Café Villa Luz 250 g/)).toBeInTheDocument()
+    expect(screen.getByText(/Transportadora: Servientrega/)).toBeInTheDocument()
+    expect(screen.getByText(/Cobro · Nequi/)).toBeInTheDocument()
+    expect(await screen.findByText('Recibido → Confirmado')).toBeInTheDocument()
+  })
+
+  it('[RN-PAG-06] cancelado con cobros: muestra «Por reembolsar» y no «Saldo por cobrar»', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'cancelado', pagos: [{ id: 'g1', direccion: 'cobro', valor: 10000, medio: 'nequi', fecha: '2026-12-03T10:00:00Z' }] }))
+    montar()
+    const caja = await screen.findByLabelText('Por reembolsar')
+    expect(within(caja).getByText(/10\.000/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Saldo por cobrar')).toBeNull()
+  })
+
+  it('sin conexión el historial avisa y el resto del detalle sigue', async () => {
+    historial.mockRejectedValue(new Error('sin red'))
+    montar()
+    expect(await screen.findByText(/historial necesita conexión/i)).toBeInTheDocument()
+    expect(screen.getByText('Cafetería La Plaza')).toBeInTheDocument()
+  })
+
+  it('pedido que no está en el teléfono: aviso claro', async () => {
+    montar('no-existe')
+    expect(await screen.findByText(/No encontramos este pedido/i)).toBeInTheDocument()
+  })
+})
+
+describe('[RF-VEN-05][RF-VEN-10] acciones por estado', () => {
+  it.each([
+    ['recibido', ['Confirmar pedido', 'Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Registrar devolución']],
+    ['confirmado', ['Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Confirmar pedido', 'Registrar devolución']],
+    ['finalizado', ['Completar guía', 'Registrar devolución'], ['Confirmar pedido', 'Cancelar pedido', 'Editar ítems']],
+    ['cancelado', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía']],
+    ['devuelto', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía']],
+  ])('%s', async (estado, hay, noHay) => {
+    await db.pedidos_venta.put(pedido({ estado }))
+    montar()
+    await screen.findByText('Cafetería La Plaza')
+    for (const n of hay) expect(screen.getByRole('button', { name: n })).toBeInTheDocument()
+    for (const n of noHay) expect(screen.queryByRole('button', { name: n })).toBeNull()
+  })
+})
+
+describe('[RN-VEN-01] confirmar', () => {
+  it('envía pedido_venta.cambiar_estado, deja el pedido confirmado en el teléfono y recarga el historial', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = (op) => ({ status: 'ok', resultado: { pedido_id: 'p1', estado: (op.datos as { estado: string }).estado, total: 33000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    expect(await screen.findByText('Pedido confirmado.')).toBeInTheDocument()
+    expect(enviadas()[0]).toMatchObject({ tipo: 'pedido_venta.cambiar_estado', datos: { pedido_id: 'p1', estado: 'confirmado' } })
+    expect(await estadoLocal()).toBe('confirmado')
+    expect(historial).toHaveBeenCalledTimes(2)
+    expect(refrescar).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Confirmar pedido' })).toBeNull()
+  })
+
+  it('[D-009] sin conexión no envía nada y avisa que requiere conexión', async () => {
+    sinRed()
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+    expect(await estadoLocal()).toBe('recibido')
+  })
+
+  it('un rechazo del servidor sale en lenguaje claro y no cambia el pedido', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'error', error: { codigo: 'E_ESTADO', mensaje: 'E_ESTADO: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    expect(await screen.findByText(/ya cambió de estado/i)).toBeInTheDocument()
+    expect(await estadoLocal()).toBe('recibido')
+  })
+})
+
+describe('[RN-VEN-02][RNF-UX-03][E11] cancelar y devolver exigen motivo', () => {
+  it('cancelar: sin motivo no envía; con motivo envía y avisa lo cobrado', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'confirmado', pagos: [{ id: 'g1', direccion: 'cobro', valor: 10000, medio: 'nequi', fecha: '2026-12-03T10:00:00Z' }] }))
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', estado: 'cancelado', total: 33000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancelar pedido' }))
+    expect(screen.getByText(/ya tiene \$\s?10\.000 cobrados/i)).toBeInTheDocument()
+    fireEvent.click(boton('Confirmar cancelación'))
+    expect(screen.getByText('Escribe el motivo.')).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+    escribir('Motivo de la cancelación', '  Ya no lo quiere ')
+    fireEvent.click(boton('Confirmar cancelación'))
+    expect(await screen.findByText('Pedido cancelado.')).toBeInTheDocument()
+    expect(enviadas()[0]).toMatchObject({ datos: { pedido_id: 'p1', estado: 'cancelado', motivo: 'Ya no lo quiere' } })
+    expect(await estadoLocal()).toBe('cancelado')
+  })
+
+  it('«No cancelar» cierra el panel sin enviar', async () => {
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancelar pedido' }))
+    fireEvent.click(boton('No cancelar'))
+    expect(screen.queryByRole('form', { name: 'Cancelación' })).toBeNull()
+    expect(enviadas()).toHaveLength(0)
+  })
+
+  it('devolver un finalizado: motivo obligatorio y envía estado devuelto', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'finalizado' }))
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', estado: 'devuelto', total: 33000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar devolución' }))
+    fireEvent.click(boton('Confirmar devolución'))
+    expect(screen.getByText('Escribe el motivo.')).toBeInTheDocument()
+    escribir('Motivo de la devolución', 'Llegó dañado')
+    fireEvent.click(boton('Confirmar devolución'))
+    expect(await screen.findByText('Devolución registrada.')).toBeInTheDocument()
+    expect(enviadas()[0]).toMatchObject({ datos: { estado: 'devuelto', motivo: 'Llegó dañado' } })
+  })
+})
+
+describe('[RF-VEN-05][RN-VEN-04] envío', () => {
+  it('manda solo lo que cambió y deja el pedido con lo que contestó el servidor', async () => {
+    srv.manejadores['pedido_venta.editar_envio'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', transportadora: 'Servientrega', guia: 'G-123', entrega_tipo: 'transportadora', envio_costo: 8000, envio_cobrado: 5000, total: 33000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar envío' }))
+    fireEvent.click(boton('Guardar envío'))
+    expect(screen.getByText('No hay cambios que guardar.')).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+    escribir('Número de guía', 'G-123')
+    fireEvent.click(boton('Guardar envío'))
+    expect(await screen.findByText('Envío guardado.')).toBeInTheDocument()
+    expect(enviadas()[0]).toMatchObject({ tipo: 'pedido_venta.editar_envio', datos: { pedido_id: 'p1', guia: 'G-123' } })
+    expect(Object.keys((enviadas()[0]!.datos as Record<string, unknown>))).toEqual(['pedido_id', 'guia'])
+    expect(await screen.findByText(/Guía: G-123/)).toBeInTheDocument()
+  })
+
+  it('costo inválido se corrige antes de enviar', async () => {
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar envío' }))
+    escribir(/Costo del envío/, 'abc')
+    fireEvent.click(boton('Guardar envío'))
+    expect(screen.getByText('Escribe un valor en pesos, sin decimales.')).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+  })
+
+  it('[RN-VEN-03] finalizado: «Completar guía» solo ofrece transportadora y guía', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'finalizado' }))
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Completar guía' }))
+    expect(screen.getByLabelText('Número de guía')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Costo del envío/)).toBeNull()
+    expect(screen.queryByLabelText('Tipo de entrega')).toBeNull()
+  })
+
+  it('[RN-PAG-01] E_TOTAL sale dentro del panel, junto al botón', async () => {
+    srv.manejadores['pedido_venta.editar_envio'] = () => ({ status: 'error', error: { codigo: 'E_TOTAL', mensaje: 'E_TOTAL: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar envío' }))
+    escribir(/Envío cobrado/, '0')
+    fireEvent.click(boton('Guardar envío'))
+    const panel = await screen.findByRole('form', { name: 'Envío' })
+    expect(await within(panel).findByText(/por debajo de lo ya cobrado/i)).toBeInTheDocument()
+  })
+})
+
+describe('[RF-VEN-10] editar ítems', () => {
+  const abrirItems = async () => fireEvent.click(await screen.findByRole('button', { name: 'Editar ítems' }))
+
+  it('cambiar la cantidad envía la lista completa con id y sin precios, y muestra el total del servidor', async () => {
+    srv.manejadores['pedido_venta.editar_items'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', subtotal: 42000, impuestos: 0, total: 47000, item_ids: ['i1'], advertencias: [] } })
+    montar()
+    await abrirItems()
+    escribir(/Cantidad de Café Villa Luz 250 g/, '3')
+    fireEvent.click(boton('Guardar ítems'))
+    expect(await screen.findByText(/Ítems guardados/)).toBeInTheDocument()
+    expect(enviadas()[0]).toMatchObject({ tipo: 'pedido_venta.editar_items', datos: { pedido_id: 'p1', items: [{ id: 'i1', articulo_id: 'a1', cantidad: 3, descuento_pct: 0 }] } })
+    expect(JSON.stringify(enviadas()[0]!.datos)).not.toMatch(/precio/)
+    expect(within(await screen.findByLabelText('Total del pedido')).getByText(/47\.000/)).toBeInTheDocument()
+  })
+
+  it('agrega un artículo del catálogo y quita otro; no ofrece el que ya está', async () => {
+    srv.manejadores['pedido_venta.editar_items'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', subtotal: 6000, impuestos: 0, total: 11000, item_ids: ['n1'], advertencias: [] } })
+    montar()
+    await abrirItems()
+    const agregar = screen.getByLabelText('Agregar artículo')
+    expect(within(agregar).queryByRole('option', { name: 'Café Villa Luz 250 g' })).toBeNull()
+    fireEvent.change(agregar, { target: { value: 'a2' } })
+    fireEvent.click(boton('Quitar Café Villa Luz 250 g'))
+    fireEvent.click(boton('Guardar ítems'))
+    await screen.findByText(/Ítems guardados/)
+    const items = (enviadas()[0]!.datos as { items: Array<Record<string, unknown>> }).items
+    expect(items).toEqual([{ articulo_id: 'a2', cantidad: 1, descuento_pct: 0 }])
+  })
+
+  it('sin ítems o con cantidad 0 no envía y explica', async () => {
+    montar()
+    await abrirItems()
+    escribir(/Cantidad de Café Villa Luz 250 g/, '0')
+    fireEvent.click(boton('Guardar ítems'))
+    expect(screen.getByText('La cantidad debe ser mayor que cero.')).toBeInTheDocument()
+    fireEvent.click(boton('Quitar Café Villa Luz 250 g'))
+    fireEvent.click(boton('Guardar ítems'))
+    expect(screen.getByText('El pedido necesita al menos un artículo.')).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+  })
+
+  it('[RN-PAG-01] E_TOTAL en ítems sale en el panel y el pedido no cambia', async () => {
+    srv.manejadores['pedido_venta.editar_items'] = () => ({ status: 'error', error: { codigo: 'E_TOTAL', mensaje: 'E_TOTAL: x' } })
+    montar()
+    await abrirItems()
+    escribir(/Cantidad de Café Villa Luz 250 g/, '1')
+    fireEvent.click(boton('Guardar ítems'))
+    expect(await screen.findByText(/por debajo de lo ya cobrado/i)).toBeInTheDocument()
+    await waitFor(async () => expect(((await db.pedidos_venta.get('p1'))?.['items'] as Array<Record<string, unknown>>)[0]?.['cantidad']).toBe(2))
+  })
+})
+
+describe('[egm-lite] hallazgos de la revisión', () => {
+  it('[1] reintentar tras perder la respuesta usa el mismo op_id: el servidor contesta ya_aplicada y el pedido queda confirmado', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', estado: 'confirmado', total: 33000 } })
+    srv.perderRespuesta = true
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    fireEvent.click(boton('Confirmar pedido'))
+    expect(await screen.findByText('Pedido confirmado.')).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(2)
+    expect(enviadas()[1]!.op_id).toBe(enviadas()[0]!.op_id)
+    expect(await estadoLocal()).toBe('confirmado')
+  })
+
+  it('[2] E_ESTADO y E_REF piden un pull para que la pantalla se ponga al día', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'error', error: { codigo: 'E_ESTADO', mensaje: 'E_ESTADO: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    await screen.findByText(/ya cambió de estado/i)
+    expect(refrescar).toHaveBeenCalled()
+  })
+
+  it('[3] si llega un cambio del otro socio con el panel de envío abierto, guardar no lo pisa', async () => {
+    srv.manejadores['pedido_venta.editar_envio'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', transportadora: 'Envía', guia: 'G-9', entrega_tipo: 'transportadora', envio_costo: 8000, envio_cobrado: 5000, total: 33000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar envío' }))
+    await db.pedidos_venta.put(pedido({ guia: 'G-9' }))      // llega por pull con el panel abierto
+    await screen.findByText(/Guía: G-9/)
+    escribir('Transportadora', 'Envía')
+    fireEvent.click(boton('Guardar envío'))
+    await screen.findByText('Envío guardado.')
+    expect(enviadas()[0]!.datos).toEqual({ pedido_id: 'p1', transportadora: 'Envía' })
+  })
+
+  it('[5] «Agregar artículo» no ofrece los artículos inactivos', async () => {
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar ítems' }))
+    const agregar = screen.getByLabelText('Agregar artículo')
+    expect(within(agregar).getByRole('option', { name: 'Panela en bloque' })).toBeInTheDocument()
+    expect(within(agregar).queryByRole('option', { name: 'Artículo retirado' })).toBeNull()
+  })
+
+  it('[6] el error de una acción directa no se cuela en el panel que esté abierto', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'error', error: { codigo: 'E_ESTADO', mensaje: 'E_ESTADO: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar envío' }))
+    fireEvent.click(boton('Confirmar pedido'))
+    const aviso = await screen.findByText(/ya cambió de estado/i)
+    expect(within(screen.getByRole('form', { name: 'Envío' })).queryByText(/ya cambió de estado/i)).toBeNull()
+    expect(aviso).toBeInTheDocument()
+  })
+
+  it('[7] sin respuesta del servidor (red caída) avisa y no cambia el pedido', async () => {
+    srv.caido = true
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pedido' }))
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    expect(await estadoLocal()).toBe('recibido')
+    expect(await db.outbox.count()).toBe(0)
+  })
+
+  it('[7] devolver: un rechazo del servidor sale dentro del panel de devolución', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'finalizado' }))
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'error', error: { codigo: 'E_ESTADO', mensaje: 'E_ESTADO: x' } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar devolución' }))
+    escribir('Motivo de la devolución', 'Dañado')
+    fireEvent.click(boton('Confirmar devolución'))
+    const panel = await screen.findByRole('form', { name: 'Devolución' })
+    expect(await within(panel).findByText(/ya cambió de estado/i)).toBeInTheDocument()
+  })
+
+  it('[7][RN-VEN-03] completar la guía de un finalizado envía solo transportadora y guía', async () => {
+    await db.pedidos_venta.put(pedido({ estado: 'finalizado' }))
+    srv.manejadores['pedido_venta.editar_envio'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', transportadora: 'Servientrega', guia: 'F-1', entrega_tipo: 'transportadora', envio_costo: 8000, envio_cobrado: 5000, total: 33000 } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Completar guía' }))
+    escribir('Número de guía', 'F-1')
+    fireEvent.click(boton('Guardar envío'))
+    await screen.findByText('Envío guardado.')
+    expect(enviadas()[0]!.datos).toEqual({ pedido_id: 'p1', guia: 'F-1' })
+  })
+
+  it('[7] el descuento de un ítem viaja como número', async () => {
+    srv.manejadores['pedido_venta.editar_items'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', subtotal: 25200, impuestos: 0, total: 30200, item_ids: ['i1'], advertencias: [] } })
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar ítems' }))
+    escribir(/Descuento % de Café Villa Luz 250 g/, '10')
+    fireEvent.click(boton('Guardar ítems'))
+    await screen.findByText(/Ítems guardados/)
+    expect((enviadas()[0]!.datos as { items: Array<Record<string, unknown>> }).items[0]).toMatchObject({ id: 'i1', descuento_pct: 10 })
+  })
+})

@@ -1,9 +1,10 @@
 # SPEC — Plataforma operativa Camino Col (MVP)
 
-> Versión 1.1 · 2026-11-17 · Estado: listo para implementación, **salvo la migración `0001_core.sql`, que aún implementa el flujo anterior** (ver `docs/DECISIONS.md`, D-002 y D-004, y la tarea T-M1-00).
+> Versión 1.4 · 2026-12-01 · Estado: listo para implementación, **salvo la migración `0001_core.sql`, que aún implementa el flujo anterior** (ver `docs/DECISIONS.md`, D-002 y D-004, y la tarea T-M1-00).
 > Cambio 1.1: el pedido de venta termina en `finalizado` cuando se confirma el pago; ahí se descuenta el stock. Desaparecen los estados de alistamiento, despacho y entrega.
 > Cambio 1.2 (D-009): el offline se recorta a compra, proveedor y gasto. Pedidos, cobros, estados y clientes requieren conexión. Sin Realtime, sin "stock estimado" y sin editar ni importar pendientes.
 > Cambio 1.3 (D-015, T-M1-17): entran al MVP el **reembolso** de un pedido cancelado o devuelto que ya tenía cobros (RF-PAG-04..06, RN-PAG-02..07) y el **control de sobrepago** al cobrar. La devolución de mercancía sigue siendo solo total.
+> Cambio 1.4 (D-021, T-M3-03): editar y borrar terceros solo con conexión (RF-TER-06, E19). Solo los documentos emitidos guardan una copia de los datos del tercero.
 > Documentos hermanos: `PLAN.md` (cómo), `TASKS.md` (en qué orden). Esquema SQL de referencia: `supabase/migrations/0001_core.sql` (probado, 24 pruebas en `tests/db/core.test.mjs`).
 > Convención: **DEBE** = obligatorio, **DEBERÍA** = recomendado, **PUEDE** = opcional. Cada requisito tiene ID (`RF-…`, `RN-…`, `RNF-…`) y **cada prueba debe citar el ID que cubre**.
 
@@ -66,7 +67,7 @@ Factura electrónica DIAN · automatización/API de WhatsApp · checkout de cami
 | D7 | Precios de venta = los de la web (lista pública). Debe soportar listas por cliente y **precio escalonado por cantidad** + descuentos. | Cerrada |
 | D8 | **No** están obligados a facturar electrónicamente hoy; deben dejar el modelo listo. Documento interno enviado por WhatsApp. | Cerrada |
 | D9 | Escritura **online-first**: con conexión todo va directo a Supabase. Sin conexión se guarda local y **solo el usuario decide sincronizar**. | Cerrada |
-| D10 | Offline **solo para tres cosas**: registrar una **compra** (con su recepción y pago, y proveedor nuevo si hace falta), crear un **proveedor** y registrar un **gasto**. Todo lo demás (pedidos, cobros, cambios de estado, clientes, facturar, anular y editar maestros) requiere conexión. | Cerrada (revisada 2026-11-17, D-009) |
+| D10 | Offline **solo para tres cosas**: registrar una **compra** (con su recepción y pago, y proveedor nuevo si hace falta; y recibirla o pagarla después), crear un **proveedor** y registrar un **gasto**. Todo lo demás (pedidos, cobros, cambios de estado, clientes, facturar, anular y editar maestros) requiere conexión. | Cerrada (revisada 2026-11-17, D-009) |
 | D14 | **Catálogo y precios** según `docs/negocio/catalogo.md`: crema de cacao $22.000; pastillas de chocolate se venden y se inventarían; la presentación de 5 lb es un artículo con stock propio; grano o molido se anota en las notas del pedido. | Cerrada (2026-11-17) |
 | D12 | **WhatsApp es asunto de la web.** El sitio arma el mensaje y la conversación ocurre fuera de la PWA; la PWA no integra, lee ni automatiza WhatsApp. Solo comparte documentos con la hoja de compartir del sistema (RF-DOC-06). | Cerrada (2026-11-17) |
 | D13 | Se **vende y se compra de contado y en su totalidad**. No hay crédito a clientes ni a proveedores. | Cerrada (2026-11-17) |
@@ -97,7 +98,11 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RF-TER-03** Captura de **proveedor/prospecto en campo** (offline): nombre, teléfono, vereda/municipio, ubicación GPS (con captura manual alternativa), productos que ofrece (texto libre), foto opcional, notas.
 - **RF-TER-04** Detección de **posibles duplicados** (mismo teléfono normalizado, mismo documento o nombre muy similar) al crear: online se avisa antes de guardar; offline se resuelve en la revisión al sincronizar.
 - **RF-TER-05** Cliente nuevo exige marcar **consentimiento de tratamiento de datos** (Ley 1581) con fecha; sin él no se guarda (salvo clientes anónimos de mostrador, no contemplados en MVP).
-- **RF-TER-06** Edición y borrado lógico de terceros: solo online.
+- **RF-TER-06** Edición y borrado lógico de terceros: solo con conexión; nunca se encola (D-009). Cómo se escribe está en D-021 y PLAN §4.5.
+  - **Editar:** aplica las reglas del alta (RF-TER-01/03/05, RN-DAT-01) sin repetirlas: un tercero nunca queda sin rol, para ser cliente exige consentimiento y el consentimiento dado y su fecha no se borran al editar. La foto no se edita. El número de documento (cédula o NIT, no el PDF emitido) es único por tipo y número; si ya lo tiene otro tercero, se rechaza nombrando la causa.
+  - **Borrar:** pide confirmación (RNF-UX-03) y marca al tercero como borrado, aunque tenga pedidos o compras. Deja de salir en listas, búsquedas y selectores; lo ya iniciado y los detalles históricos siguen funcionando y leen al tercero aunque esté borrado. No se deshace desde la app.
+  - Un tercero ⏳ aún sin subir no se edita ni se borra hasta subirlo. Sin conexión, Editar y Borrar muestran «Requiere conexión».
+  - Si el tercero ya no existe o lo borró el otro socio, se avisa «Ya no está disponible» y se actualiza el teléfono; si la sesión venció, se pide volver a entrar sin perder lo escrito. Tras editar o borrar con éxito se pide un pull.
 
 ### 7.3 Catálogo (CAT)
 - **RF-CAT-01** CRUD de productos y artículos (presentación, unidad, proveedor habitual, banderas `controla_lote`, `controla_vencimiento`, `permite_sin_stock`, tasa de impuesto). Online.
@@ -120,12 +125,12 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 ### 7.5 Compras (COM)
 - **RF-COM-01** Crear OC con: proveedor (buscar o crear), modalidad (`inmediata` | `encargo` | `apertura`, esta última solo para el inventario inicial, RN-COM-04), ítems (artículo, cantidad, costo unitario; opcional unidad/cantidad de origen), fecha esperada (encargo), notas.
 - **RF-COM-02** **Compra inmediata (flujo de campo):** una sola operación que crea la OC en `pedida`, registra la **recepción total** y el **pago**. Debe poder hacerse **offline**.
-- **RF-COM-03** **Encargo:** OC `pedida` con fecha esperada; la recepción (parcial o total) se registra después. Offline permitido.
+- **RF-COM-03** **Encargo:** OC `pedida` con fecha esperada; la recepción (parcial o total) se registra después con la op `orden_compra.recibir`. Offline permitido.
 - **RF-COM-04** Recepción: por ítem, cantidad, **lote** y **fecha de vencimiento** (obligatoria si el artículo la exige). Suma stock y recalcula costo promedio.
-- **RF-COM-05** Pagos a proveedor: efectivo/Nequi/Daviplata/transferencia; opcional foto de soporte y qué socio puso el dinero. Contado hoy; el modelo soporta saldo y vencimiento.
+- **RF-COM-05** Pagos a proveedor: efectivo/Nequi/Daviplata/transferencia; opcional foto de soporte y qué socio puso el dinero. Contado hoy; el modelo soporta saldo y fecha límite de pago. Un pago posterior (el saldo de un encargo, por ejemplo) se registra con `orden_compra.pagar`; offline permitido; no puede superar el total.
 - **RF-COM-06** **Necesidades de compra:** vista agrupada por proveedor con el faltante de pedidos confirmados; acción **"Crear OC desde necesidades"** que precarga ítems y cantidades.
 - **RF-COM-07** Comprobante de compra (PDF) para el proveedor/campesino; compartible por WhatsApp.
-- **RF-COM-08** Cancelar OC solo antes de recibir (`borrador`/`pedida`).
+- **RF-COM-08** Cancelar OC solo en estado `pedida` (sin recepciones), con motivo obligatorio, con la op `orden_compra.cancelar`. Requiere conexión. Los pagos ya registrados se conservan: el dinero salió y queda registrado.
 
 ### 7.6 Inventario (INV)
 - **RF-INV-01** Pantalla de stock por artículo: físico, comprometido, en camino, disponible para prometer, faltante, costo promedio.
@@ -135,7 +140,7 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RF-INV-05** Offline: el stock se muestra desde caché con la etiqueta **"datos al dd/mm hh:mm"**. El "estimado" con compras pendientes queda para después del MVP (D-009).
 
 ### 7.7 Pagos, cuentas y gastos (PAG)
-- **RF-PAG-01** Registrar **cobros** a clientes (parciales permitidos) y ver saldo por pedido. La acción **"Registrar cobro y finalizar"** hace ambas cosas en una sola operación.
+- **RF-PAG-01** Registrar **cobros** a clientes (parciales permitidos) y ver saldo por pedido. La acción **"Registrar cobro y finalizar"** hace ambas cosas con un solo toque: envía el cobro y luego la finalización (dos operaciones en orden, D-027); si la finalización falla, el cobro queda registrado y el pedido sigue `confirmado` con «Finalizar» disponible.
 - **RF-PAG-02** Vista **esperando pago**: pedidos confirmados con saldo. No hay cuentas por pagar: las compras son de contado (D13).
 - **RF-PAG-03** Registrar **gastos** operativos (combustible, empaques, etc.) con categoría y valor; **permitido offline**; opcionalmente vinculados a un PV/OC. El flete de una venta no se registra aquí sino en `envio_costo` del pedido (RN-COS-04).
 - **RF-PAG-04** **Reembolsar** al cliente el dinero cobrado de un PV `cancelado` o `devuelto` (op `pago.reembolsar`). Total o por partes, hasta el cobrado neto (RN-PAG-03/04). **Solo con conexión**; nunca se encola (D-009). Pide valor, medio, motivo y, opcionalmente, referencia, fecha y qué socio puso el dinero.
@@ -158,7 +163,7 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RF-DSH-05** Con conexión se actualiza al abrir y con "Actualizar"; sin conexión muestra la última copia con la etiqueta **"datos al …"**.
 
 ### 7.10 Sincronización y pendientes (SYN)
-- **RF-SYN-01** Toda escritura pasa por **una sola ruta**: el servidor recibe **operaciones** (`aplicar_ops`) con `op_id`; es idempotente.
+- **RF-SYN-01** Toda escritura **que admite offline** pasa por **una sola ruta**: el servidor recibe **operaciones** (`aplicar_ops`) con `op_id`; es idempotente. Lo que exige conexión (catálogo, editar o borrar terceros, cobros, cambios de estado) va por `UPDATE` o RPC con RLS y nunca se encola.
 - **RF-SYN-02** Con conexión, la operación se envía **de inmediato** (timeout 8 s). Si hay fallo de **red** y la operación admite offline (D10), se guarda en la outbox como pendiente; las demás muestran "Requiere conexión" y no se encolan. Si el servidor la **rechaza** (validación/permiso), se muestra el error y **no** se encola.
 - **RF-SYN-03** **Nunca** hay envío automático de pendientes. Se avisa (banner con conteo y antigüedad del más viejo), pero solo se sube al pulsar **"Subir seleccionados"** en la pantalla **Pendientes**.
 - **RF-SYN-04** Pantalla **Pendientes:** lista con resumen legible, estado (`pendiente`, `error`, `revisión`), selección múltiple, descartar y subir. No se editan: se descarta y se rehace. Resultado por registro: ✔ subido · ⚠ requiere decisión · ✖ error (queda pendiente).
@@ -241,7 +246,7 @@ Transiciones válidas (única fuente: `pv_transicion_valida`): `recibido→{conf
 | → `devuelto` | Movimientos `devolucion_cliente` al costo de la finalización. Motivo obligatorio. Si hay cobros, queda con **reembolso pendiente** (RN-PAG-06) hasta `pago.reembolsar`. |
 | → `cancelado` | Libera `comprometido`. Motivo obligatorio. Si hay cobros parciales, queda con **reembolso pendiente** (RN-PAG-06). |
 
-`recibido` nace de la creación del pedido (también offline) y no reserva nada. El **pago** se deriva de `pagos` (pendiente/parcial/pagado) y es lo que habilita `finalizado`. El envío (transportadora, guía, costo) es información del pedido, no un estado.
+`recibido` nace de la creación del pedido (solo con conexión, D-009) y no reserva nada. El **pago** se deriva de `pagos` (pendiente/parcial/pagado) y es lo que habilita `finalizado`. El envío (transportadora, guía, costo) es información del pedido, no un estado.
 
 ### 9.2 Orden de compra
 ```
@@ -261,11 +266,14 @@ borrador ──► pedida ──► recibida_parcial ──► recibida
 | Crear cliente | **No** | Requiere conexión |
 | Crear PV | **No** | Requiere conexión (D-009) |
 | Crear compra inmediata o encargo (con recepción y pago) | Sí | Pendiente; las entradas suman al sincronizar |
+| Recibir (parcial o total) o pagar una orden de compra ya registrada | Sí | Pendiente; se aplica después de la orden en la cola |
+| Cancelar una orden de compra | **No** | Requiere conexión |
 | Registrar gasto | Sí | |
 | Confirmar/finalizar/cancelar/devolver PV | **No** | Requiere servidor |
 | Registrar cobro o reembolso | **No** | Requiere servidor (D-009) |
 | Emitir remisión/factura/comprobante, anular | **No** | Consecutivo lo asigna el servidor |
 | Editar maestros, catálogo, precios, ajustes de inventario | **No** | |
+| Editar o borrar un tercero | **No** | «Requiere conexión»; no es una op de §10.3 |
 | Generar y compartir PDF de `confirmacion` | Sí | Sin consecutivo |
 | Dashboard | Último dato guardado | |
 
@@ -282,7 +290,7 @@ Más tarde: banner "Tienes N sin subir (el más viejo: hace X)" → Pendientes �
 ```
 
 ### 10.3 Operaciones del MVP
-`tercero.crear` · `pedido_venta.crear` (incluye cliente nuevo opcional + ítems; solo con conexión, nunca se encola) · `orden_compra.registrar` (incluye proveedor nuevo opcional + ítems + recepción opcional + pagos opcionales) · `gasto.registrar` · `adjunto.vincular` · `pago.reembolsar` (solo con conexión, nunca se encola). Contratos JSON en `PLAN.md` §4.3.
+`tercero.crear` · `pedido_venta.crear` (incluye cliente nuevo opcional + ítems; solo con conexión, nunca se encola) · `orden_compra.registrar` (incluye proveedor nuevo opcional + ítems + recepción opcional + pagos opcionales) · `orden_compra.recibir` · `orden_compra.pagar` · `orden_compra.cancelar` (requiere conexión) · `gasto.registrar` · `adjunto.vincular` · `pago.reembolsar` (solo con conexión, nunca se encola). Contratos JSON en `PLAN.md` §4.3.
 
 ### 10.4 Conflictos y casos borde
 - **Doble envío por respuesta perdida:** idempotencia por `op_id` (RF-SYN-05).
@@ -316,7 +324,7 @@ Más tarde: banner "Tienes N sin subir (el más viejo: hace X)" → Pendientes �
 **UX y localización (RNF-UX)**
 - **RNF-UX-01** Español es-CO; moneda COP sin decimales (`Intl.NumberFormat('es-CO')`); cantidades con hasta 3 decimales; zona horaria `America/Bogota`.
 - **RNF-UX-02** Indicadores siempre visibles: estado de conexión, N pendientes, "datos al …".
-- **RNF-UX-03** Confirmación explícita en acciones irreversibles (finalizar, anular, devolver, descartar pendiente).
+- **RNF-UX-03** Confirmación explícita en acciones irreversibles (finalizar, anular, devolver, descartar pendiente, borrar tercero).
 - **RNF-UX-04** Accesibilidad básica: contraste AA, etiquetas en inputs, foco visible, tamaños táctiles ≥ 44 px.
 - **RNF-UX-05** Registrar un pedido típico (3 ítems, cliente existente) en ≤ 6 toques principales.
 
@@ -373,6 +381,9 @@ Dados 3 pendientes locales, cuando se intenta cerrar sesión, entonces se advier
 **E14 — Duplicado de proveedor (RF-TER-04, RF-SYN-06)**
 Dado un proveedor capturado offline con un teléfono que ya existe, cuando se sincroniza, entonces la op queda en `revision` con el candidato; si el usuario elige "usar existente", la compra se asocia al proveedor existente sin crear otro.
 
+**E19 — Editar y borrar un tercero (RF-TER-06, RN-DAT-01, RNF-UX-03, RF-TER-02)**
+Dado un cliente con consentimiento, cuando se edita su teléfono con conexión, entonces el cambio queda en el servidor y en el celular tras el pull, y el consentimiento y el rol no cambian aunque el celular tuviera datos desactualizados. Dado un número de documento que ya tiene otro tercero, cuando se guarda, entonces se rechaza nombrando la causa y no cambia nada. Dado un tercero con pedidos, cuando se borra y se confirma, entonces deja de aparecer en la lista, la búsqueda y los selectores, y sus pedidos siguen mostrando su nombre. Dado un celular sin conexión, cuando se pulsa Editar o Borrar, entonces dice «Requiere conexión» y no se encola nada. Dado un tercero con un solo rol, cuando se intenta quitárselo, entonces se rechaza.
+
 **E15 — Dashboard offline (RF-DSH-05)**
 Dada la app sin conexión, entonces el dashboard muestra la última copia con "datos al hh:mm" y no falla.
 
@@ -386,6 +397,7 @@ Dada la app sin conexión, entonces el dashboard muestra la última copia con "d
 - **L5** Impuestos simplificados (tasa por artículo, sobre el neto).
 - **L6** Sin roles diferenciados; ambos socios pueden todo.
 - **L7** El plan gratuito de Supabase no ofrece SLA ni backups gestionados (se mitiga con RNF-REL-01).
+- **L9** El borrado de un tercero es lógico: no suprime sus datos personales. La supresión definitiva (Ley 1581) es un trámite manual en la base. Editar no revisa duplicados y, si dos socios editan lo mismo, gana el último que guarda. Una compra encolada offline a un proveedor que el otro socio borró falla con `E_REF` y se rehace.
 
 ## 14. Trazabilidad
 
