@@ -1,6 +1,6 @@
 # PLAN — Arquitectura técnica del MVP de Camino Col
 
-> Versión 1.2 · 2026-11-20 · Implementa `SPEC.md`. Orden de construcción en `TASKS.md`. Historial: 1.0 (2026-11-17) plan inicial; 1.1 lo alinea con lo construido (H1 cerrado; H2 en curso) y con D-009 a D-018.
+> Versión 1.3 · 2026-12-08 · Implementa `SPEC.md`. Orden de construcción en `TASKS.md`. Historial: 1.0 (2026-11-17) plan inicial; 1.1 lo alinea con lo construido (H1 cerrado; H2 en curso) y con D-009 a D-018; 1.3 añade los contratos de 0018 a 0020 (D-025 a D-027).
 > **Regla para el agente:** donde este plan dice "verificar", consulta la documentación vigente de la librería (§13) antes de escribir código; no confíes en memoria para APIs ni versiones. Los límites del plan gratuito de Supabase y las políticas de hosting cambian: verifícalos al inicio del proyecto.
 > **D-009 (ya aplicado en el cuerpo):** solo se encolan offline `orden_compra.registrar`, `orden_compra.recibir`, `orden_compra.pagar`, `tercero.crear` (proveedor), `gasto.registrar` y `adjunto.vincular`; `pedido_venta.crear` es solo online. Sin estado `bloqueada`, sin Realtime, sin stock estimado, `sync_pull` con un solo cursor, y Pendientes sin editar ni importar.
 
@@ -50,7 +50,7 @@ Versiones: las fijadas en `apps/web/package.json` y su lockfile (p. ej. Vite 8, 
 **Principios**
 1. **El servidor decide.** Postgres valida y calcula (totales, stock, costos, consecutivos). El cliente solo propone y muestra vistas previas.
 2. **La UI lee del caché local** (stale-while-revalidate): lee de Dexie sin necesitar red; el puller lo refresca.
-3. **Una sola ruta de escritura para lo que admite offline** (`aplicar_ops`, online u offline: mismo código, misma idempotencia). Los cobros, los cambios de estado y la edición de maestros son **solo online**, por `UPDATE` o RPC, con los triggers como autoridad (§4.5). El contrato de «cobrar y finalizar» atómico se define al iniciar T-M4-05/06.
+3. **Una sola ruta de escritura para lo que admite offline** (`aplicar_ops`, online u offline: mismo código, misma idempotencia). Los cobros y los cambios de estado son **solo online** y también van por ops de `aplicar_ops` (§4.3; 0019 y 0020); la edición de maestros es solo online, por `UPDATE` o RPC, con los triggers como autoridad (§4.5). «Registrar cobro y finalizar» son dos ops en orden, sin atomicidad entre ellas (D-027).
 4. **Dominio puro y probado** en `domain/`, sin dependencias de React, Dexie ni Supabase.
 5. **Puertos e implementaciones:** `application/` depende de interfaces (puertos) que implementa `infra/`; así se prueba sin red ni IndexedDB reales.
 
@@ -64,7 +64,7 @@ Estado a 2026-11-18. «Pendiente (T-…)» marca lo que aún no existe y la tare
 ├─ docs/spec/{SPEC,PLAN,TASKS}.md             existen
 ├─ supabase/
 │  ├─ config.toml                             existe
-│  ├─ migrations/0001 … 0016                  existen (0017: T-M1-18, reembolsos)
+│  ├─ migrations/0001 … 0019                  existen (0020: T-M1-21, `pago.cobrar`)
 │  └─ seed.sql                                pendiente: datos de demo SOLO local
 ├─ scripts/
 │  ├─ test-db.mjs · test-integration.mjs      existen
@@ -94,7 +94,7 @@ Estado a 2026-11-18. «Pendiente (T-…)» marca lo que aún no existe y la tare
 ### 4.1 Estado de la migración 0001
 Entregada y probada (24 pruebas). **No editarla** una vez aplicada a un proyecto real; todo cambio va en migraciones nuevas. Antes de su primer `db push` solo se admiten correcciones con nota en `docs/DECISIONS.md`.
 
-### 4.2 Migraciones (estado a 2026-11-20)
+### 4.2 Migraciones (estado a 2026-12-08)
 Todas solo hacia adelante. Los nombres de los CHECK de 0001 son anónimos.
 
 | Migración | Contenido | Estado |
@@ -115,13 +115,13 @@ Todas solo hacia adelante. Los nombres de los CHECK de 0001 son anónimos.
 | `0017_reembolsos` | Reembolsos y control de sobrepago (T-M1-18, CAM-97) | Hecha |
 | `0018_ops_orden_compra` | Ops `orden_compra.recibir`, `orden_compra.pagar` y `orden_compra.cancelar` (T-M1-19, CAM-112) | Hecha |
 | `0019_ops_pedido_venta` | Ops `pedido_venta.cambiar_estado`, `pedido_venta.editar_items` y `pedido_venta.editar_envio` (T-M1-20, CAM-115) | Hecha |
-| `0020_op_pago_cobrar` | Op `pago.cobrar` (T-M1-21, CAM-116) | A implementar |
+| `0020_op_pago_cobrar` | Op `pago.cobrar` (T-M1-21, CAM-116, D-027) | Por implementar |
 
 Endurecimiento vigente (0004 y 0014): `set search_path` fijo en todas las funciones (`detectar_duplicados_tercero` usa `public, extensions` porque `pg_trgm` vive en `extensions`); ninguna función ejecutable por `anon`, sin excepciones; `REVOKE` de tablas a `anon`.
 
 ### 4.3 Contrato `aplicar_ops(ops jsonb) → jsonb`
 
-**Implementado en `0003_aplicar_ops.sql` (T-M1-03, CAM-33).** Esta es la forma vigente del núcleo; los payloads de más abajo los implementan T-M1-04..07.
+**Implementado en `0003_aplicar_ops.sql` (T-M1-03, CAM-33).** Esta es la forma vigente del núcleo; cada payload de más abajo indica su migración y su tarea.
 
 **Entrada:** `[{ op_id, tipo, datos }]` (se procesan **en orden** del arreglo). `datos` es un objeto: el payload del tipo (en las ops que traen `resolucion`, va dentro de `datos`).
 
@@ -132,7 +132,7 @@ Reglas del servidor:
 - `revision` y `error` **no** registran la op: se puede reenviar.
 - Solo miembros (`es_miembro()`); si no, cada op devuelve `NO_AUTORIZADO`.
 - **Registro de tipos:** tabla `tipos_op(tipo, funcion)`. Cada tarea añade su tipo con un `INSERT` en su migración y una función `f(datos jsonb) returns jsonb` en `public`, sin tocar el núcleo. La función devuelve el resultado (p. ej. ids); devuelve un objeto con `"_revision": true` para pedir revisión (la clave se quita de la salida); rechaza con `RAISE EXCEPTION 'CODIGO: mensaje'` (CODIGO en mayúsculas y guion bajo, se devuelve tal cual).
-- Códigos del núcleo: `TIPO_DESCONOCIDO`, `DATOS_INVALIDOS` (op mal formada, o errores de tipo/not null/check/FK de Postgres, clases 22 y 23), `NO_AUTORIZADO` (también RLS, 42501), `E_DUPLICADO` (unicidad inesperada), `ERROR_INTERNO`. Los manejadores añaden los suyos: `E_ESTADO`, `E_STOCK`, `E_PAGO`, `E_ENVIO`, `E_TOTAL`, `E_REF`, `E_FECHA`, etc. Una entrada que no sea arreglo lanza `DATOS_INVALIDOS` (error de la llamada completa).
+- Códigos del núcleo: `TIPO_DESCONOCIDO`, `DATOS_INVALIDOS` (op mal formada, o errores de tipo/not null/check/FK de Postgres, clases 22 y 23), `NO_AUTORIZADO` (también RLS, 42501), `E_DUPLICADO` (unicidad inesperada), `ERROR_INTERNO`. Los manejadores añaden los suyos: `E_ESTADO`, `E_STOCK`, `E_PAGO`, `E_ENVIO`, `E_TOTAL`, `E_REF`, `E_FECHA`, `E_SOBREPAGO`, `E_PAGO_INMUTABLE`, etc. Una entrada que no sea arreglo lanza `DATOS_INVALIDOS` (error de la llamada completa).
 - `fecha` de negocio del cliente se acepta si ≤ `now() + 1 day`; si no → `E_FECHA` (lo valida cada manejador).
 - Corre como **SECURITY INVOKER** (RLS aplica), `search_path = public`.
 
@@ -231,7 +231,7 @@ Reglas comunes a las tres, con el mismo patrón de 0018:
 - Bajar `envio_cobrado` hasta dejar el total por debajo del cobrado neto da `E_TOTAL` (0017).
 - Salida: `{pedido_id, transportadora, guia, entrega_tipo, envio_costo, envio_cobrado, total}`.
 
-**Cliente y pruebas (T-M1-20).** Archivos: crear `supabase/migrations/0019_ops_pedido_venta.sql` (las tres funciones y sus filas en `tipos_op`; la lógica de precios de `editar_items` repite la de 0010, deuda consciente como 0018, y **no** se toca `op_pedido_venta_crear`); crear `tests/db/op_pedido_venta_posterior.test.mjs` (carga las migraciones de `op_orden_compra_posterior.test.mjs` más 0010 y 0019; usa `pedido_venta.crear` como fixture y inserta los cobros por SQL, porque `pago.cobrar` no existe hasta T-M4-06); crear `tests/integration/op_pedido_venta_posterior.test.mjs` (dos conexiones: `cambiar_estado` concurrente sobre el mismo pedido); modificar `apps/web/src/infra/sync/tiposOp.ts` (tres entradas con `admiteOffline: false` y su esquema Zod, y el comentario de cabecera), `apps/web/src/ui/pendientes/resumen.ts` (`resumirOp` de los tres tipos) y la prueba de `tiposOpPosteriores`; actualizar la fila 0019 de §4.2 y `TASKS.md`. No cambian `sync_pull` ni las vistas, y el servidor simulado es genérico. Casos mínimos: uno feliz y uno por cada código de cada op; cobro parcial con cambio del ítem A por el B (sin `E_TOTAL` intermedio); `entrega_tipo` en un `finalizado`; los triggers forzados una vez, para confirmar que la op responde antes con su código.
+**Cliente y pruebas (T-M1-20).** Archivos: crear `supabase/migrations/0019_ops_pedido_venta.sql` (las tres funciones y sus filas en `tipos_op`; la lógica de precios de `editar_items` repite la de 0010, deuda consciente como 0018, y **no** se toca `op_pedido_venta_crear`); crear `tests/db/op_pedido_venta_posterior.test.mjs` (carga las migraciones de `op_orden_compra_posterior.test.mjs` más 0010 y 0019; usa `pedido_venta.crear` como fixture y inserta los cobros por SQL; `pago.cobrar` llegó después, con T-M1-21, y ese fixture sigue valiendo); crear `tests/integration/op_pedido_venta_posterior.test.mjs` (dos conexiones: `cambiar_estado` concurrente sobre el mismo pedido); modificar `apps/web/src/infra/sync/tiposOp.ts` (tres entradas con `admiteOffline: false` y su esquema Zod, y el comentario de cabecera), `apps/web/src/ui/pendientes/resumen.ts` (`resumirOp` de los tres tipos) y la prueba de `tiposOpPosteriores`; actualizar la fila 0019 de §4.2 y `TASKS.md`. No cambian `sync_pull` ni las vistas, y el servidor simulado es genérico. Casos mínimos: uno feliz y uno por cada código de cada op; cobro parcial con cambio del ítem A por el B (sin `E_TOTAL` intermedio); `entrega_tipo` en un `finalizado`; los triggers forzados una vez, para confirmar que la op responde antes con su código.
 
 `orden_compra.registrar`
 ```json
@@ -319,24 +319,39 @@ Pruebas:
 
 Salida: `{id, entidad, entidad_id, path}`. La entidad debe existir y no estar borrada → `E_REF`; `entidad` desconocida, `entidad_id` o `path` ausentes → `DATOS_INVALIDOS`. El archivo ya está en Storage (`soportes`); la op solo lo vincula, y no valida que el objeto exista en el bucket. Un fallo de subida no invalida el registro principal (RF-SYN-09).
 
-`pago.cobrar` · **A implementar en `0020_op_pago_cobrar.sql` (T-M1-21, CAM-116, D-027).** Solo con conexión (D-009): la PWA no lo encola. Registra un cobro a un cliente (SPEC RF-PAG-01, RF-PAG-05, RN-PAG-01/02). Hasta ahora los cobros solo se insertaban por SQL en las pruebas.
+`pago.cobrar` · **Por implementar en `0020_op_pago_cobrar.sql` (T-M1-21, CAM-116, D-027).** Solo con conexión (D-009): la PWA no la encola. Registra un cobro de un pedido de venta (SPEC RF-PAG-01, RF-PAG-05, RN-PAG-01, RN-PAG-02). Es la vía única **por convención**: la RLS sigue permitiendo insertar en `pagos` por SQL o PostgREST (como D-025). Las alternativas descartadas están en D-027.
 ```json
 { "id?":"uuid", "pedido_id":"uuid", "valor":40000, "medio":"efectivo|nequi|daviplata|transferencia|tarjeta|otro",
-  "fecha?":"2026-11-18", "referencia?":"…", "pagado_por?":"uuid de socio" }
+  "fecha?":"2026-11-18", "referencia?":"…", "pagado_por?":"uuid del socio que recibió el dinero" }
 ```
-Firma: `op_pago_cobrar(p jsonb) returns jsonb`, `SECURITY INVOKER`, `search_path` fijo; fila en `tipos_op`; la cubre el `REVOKE` por defecto de 0014. Misma forma y mismas validaciones comunes que `op_pago_reembolsar` (valor, medio, fecha, `pagado_por`), sin `motivo`.
+Firma: `op_pago_cobrar(p jsonb) returns jsonb`, `SECURITY INVOKER`, `search_path = public, extensions`; fila `('pago.cobrar', 'op_pago_cobrar')` en `tipos_op`; la cubre el `REVOKE` por defecto de 0014. **No copia las validaciones de 0017** (acepta `'-infinity'` como fecha y `NaN` como valor): reutiliza `pv_op_bloquear` y `pv_cobrado_neto` (0019) y `oc_fecha_hecho` (0018).
 
-El servidor bloquea el pedido (`for update`), calcula `cobrado_neto = Σ cobros − Σ reembolsos` e inserta **una fila en `pagos`** con `direccion = 'cobro'`. No cambia el estado del pedido ni toca `movimientos_inventario`.
+Orden de las validaciones (la primera que falla da el código):
+1. `pv_op_bloquear(p)`: `pedido_id` ausente o no uuid → `DATOS_INVALIDOS`; pedido inexistente o borrado → `E_REF`. Deja el pedido bloqueado (`for update`).
+2. `id`, si viene (vacío = ausente), no es uuid → `DATOS_INVALIDOS`. `id` y `pagado_por` se convierten en su paso, no en el `declare`, para respetar este orden.
+3. `valor` no numérico, no entero, ≤ 0, `NaN` o infinito; `medio` fuera de la lista → `DATOS_INVALIDOS`. `valor` en texto numérico (`"40000"`) se acepta como en 0017; `referencia` se guarda con `nullif(btrim(…), '')`.
+4. `oc_fecha_hecho(p->>'fecha', 'el cobro')`: formato distinto de `AAAA-MM-DD` → `DATOS_INVALIDOS`; posterior a mañana en `America/Bogota` → `E_FECHA`. Sin fecha (o en blanco) se guarda `now()`.
+5. `pagado_por` (vacío = ausente): texto que no es uuid → `DATOS_INVALIDOS`; uuid que no es socio → `E_REF`.
+6. Estado distinto de `recibido` o `confirmado` (RN-PAG-02) → `E_ESTADO`. La op lo comprueba siempre: para `finalizado` y `devuelto` el trigger `pagos_candado` (0011) lanza `RN-PAG-01: …`, que `aplicar_ops` devolvería como `ERROR_INTERNO`.
+7. `pv_cobrado_neto(pedido) + valor > total` → `E_SOBREPAGO`; no se inserta nada.
 
-| Regla | Error |
-|---|---|
-| `valor` numérico, > 0 y entero; `medio` válido; formato o tipo inválido | `DATOS_INVALIDOS` |
-| `fecha` (fecha sin hora, por defecto hoy en `America/Bogota`; hasta mañana), guardada como en `pago.reembolsar` | `E_FECHA` |
-| Pedido inexistente o borrado; `pagado_por` que no es socio | `E_REF` |
-| Estado distinto de `recibido` o `confirmado` (RN-PAG-02; `finalizado` y `devuelto` ya los frena `pagos_candado`, `cancelado` `pagos_sobrepago`) | `E_ESTADO` |
-| `cobrado_neto + valor` > `total` del pedido; no se inserta nada | `E_SOBREPAGO` |
+Efecto: inserta **una fila en `pagos`** con `direccion = 'cobro'`, `pedido_venta_id = pedido_id` y los campos del payload. No cambia el estado del pedido ni toca `movimientos_inventario`. Los triggers `pagos_candado` (0011) y `pagos_sobrepago` (0017) aplican las mismas reglas por cualquier ruta; la op valida antes para devolver un código estable.
 
-Salida: `{pago_id, pedido_id, valor, cobrado_neto, saldo}` (`saldo = total − cobrado_neto` ya con este cobro). Idempotencia por `op_id` en `sync_ops` (`ya_aplicada` con el mismo resultado); `pagos.op_id` queda nulo. Los triggers de 0011 y 0017 son la red de seguridad; la op comprueba antes para dar un código estable. **Fuera de alcance:** «Registrar cobro y finalizar» en una sola llamada (la pantalla de T-M4-05b envía `pago.cobrar` y luego `pedido_venta.cambiar_estado`); soporte fotográfico del comprobante (`soporte_path`). **Cliente y pruebas:** crear `supabase/migrations/0020_op_pago_cobrar.sql`, `tests/db/op_pago_cobrar.test.mjs` (un caso feliz y uno por código, cobro parcial y saldo 0, y los triggers una vez), un caso de concurrencia en `tests/integration/` (dos cobros sobre el último saldo) y uno en `ops_extremo_a_extremo.test.mjs`; `tiposOp.ts` (`pago.cobrar`, `admiteOffline: false`), `resumen.ts` y su prueba; fila 0020 de §4.2 y `TASKS.md`. No cambian `sync_pull` ni las vistas.
+Salida: `{pago_id, pedido_id, valor, cobrado_neto, saldo}`, donde `cobrado_neto` es el previo más `valor` (ya incluye este cobro) y `saldo = total − cobrado_neto`. Idempotencia por `op_id` en `sync_ops` (`ya_aplicada` con el mismo resultado); `pagos.op_id` queda nulo. La pantalla genera `id` (UUID v7) y `op_id` una vez por intento y los reutiliza en cada reintento hasta recibir `ok` o `ya_aplicada` (como D-026): un reintento con otro `op_id` choca entonces con la clave de `pagos` (`E_DUPLICADO`) en vez de duplicar el cobro, si aún queda saldo y el pedido sigue abierto; si no, sale antes `E_SOBREPAGO` o `E_ESTADO` (ver el primer límite conocido).
+
+**Límites conocidos.**
+- Un reintento concurrente con el mismo `op_id` espera el bloqueo del primero y puede responder `E_SOBREPAGO` o `E_ESTADO` aunque el cobro sí entró (igual que `cambiar_estado`). La PWA relee el pedido y, si el pago con ese `id` existe, lo trata como éxito.
+- «Registrar cobro y finalizar» son dos ops en orden, sin atomicidad entre ellas (D-027): la pantalla de T-M4-05b envía `pago.cobrar` y luego `pedido_venta.cambiar_estado`. Si el cobro entra y la finalización falla (`E_STOCK`, `E_ENVIO`…), el pedido queda `confirmado` con el cobro y la pantalla ofrece «Finalizar» sin volver a cobrar.
+
+**Fuera de alcance:** `soporte_path`. El comprobante se vincula con `adjunto.vincular` (`entidad: 'pago'`) usando el `pago_id` de la salida.
+
+**Cliente y pruebas (T-M1-21).**
+- Crear `supabase/migrations/0020_op_pago_cobrar.sql`: la función y su fila en `tipos_op`.
+- Crear `tests/db/op_pago_cobrar.test.mjs`: carga las migraciones de `op_pedido_venta_posterior.test.mjs` más 0020 y usa `pedido_venta.crear` como fixture; `finalizado`, `cancelado` y `devuelto` se fuerzan por SQL como en esa prueba. Casos: un cobro válido; uno por cada causa de la lista de validaciones (incluye `E_REF` por pedido y por `pagado_por`, `valor` `NaN`, fecha `-infinity`, y `E_ESTADO` en `finalizado`, `cancelado` y `devuelto`, nunca `ERROR_INTERNO`); un cobro parcial (`saldo = total − valor`) y un segundo que deja `saldo = 0`; `E_SOBREPAGO` sin fila nueva; el mismo `op_id` reenviado da `ya_aplicada` sin duplicar; con un cobro parcial (total 40.000, cobro 10.000), el mismo `id` con otro `op_id` da `E_DUPLICADO` y queda una sola fila.
+- Modificar `tests/integration/reembolsos.test.mjs`: dos `pago.cobrar` concurrentes por `aplicar_ops` sobre el saldo completo de un pedido confirmado **sin cobros** (no sirve `pedidoListo`, que ya cobra), con el patrón de rondas de ese archivo: uno `ok`, uno `E_SOBREPAGO`, cobrado neto = total. La prueba por SQL que ya existe se queda.
+- Modificar `tests/integration/ops_extremo_a_extremo.test.mjs`: el cobro por `POST /pagos` (el primero) pasa a `pago.cobrar` por `aplicar_ops`; el rechazo de sobrepago por PostgREST se queda. `entorno.mjs` (`pedidoListo`) no cambia.
+- Modificar `apps/web/src/infra/sync/tiposOp.ts`: entrada `pago.cobrar` con `admiteOffline: false`, esquema Zod (`pedido_id` texto, `valor` entero positivo, `medio` en la lista; `id`, `fecha`, `referencia` y `pagado_por` opcionales) y el comentario de cabecera. Modificar `apps/web/src/ui/pendientes/resumen.ts`: «Cobro · {valor}» con `formatCOP` (por consistencia con 0019; una op solo online no entra en la outbox). Prueba en `apps/web/src/infra/sync/tiposOpPosteriores.test.ts`. `pago.reembolsar` sigue fuera de `TIPOS_OP`: lo añade T-M4-08.
+- Actualizar la fila 0020 de §4.2 a «Hecha» y `TASKS.md`. No cambian `sync_pull` ni las vistas.
 
 `pago.reembolsar` · **Implementada en `0017_reembolsos.sql` (T-M1-18, spec T-M1-17, CAM-97).** Solo con conexión (D-009): la PWA no lo encola. Devuelve al cliente dinero ya cobrado de un PV `cancelado` o `devuelto` (SPEC RF-PAG-04..06, RN-PAG-02..07). Lo que sigue es el contrato que 0017 cumple.
 ```json
@@ -422,7 +437,7 @@ Salida:
 
 
 ### 4.5 Otras RPC
-`emitir_documento`, `anular_documento`, `resumen_periodo`, `precio_para` (ya en 0001). Cambios de estado y edición de maestros: `UPDATE` directo (RLS) **o** RPC; en ambos casos los triggers de 0001 son la autoridad. Contrato de las RPC sin cambios. `ping()` devuelve `1` (solo `authenticated`, 0014); es la única definición de `ping()`.
+`emitir_documento`, `anular_documento`, `resumen_periodo`, `precio_para` (ya en 0001). Cambios de estado y cobros: ops de §4.3 (0019, 0020). Edición de maestros: `UPDATE` directo (RLS) **o** RPC; en ambos casos los triggers de 0001 son la autoridad. Contrato de las RPC sin cambios. `ping()` devuelve `1` (solo `authenticated`, 0014); es la única definición de `ping()`.
 
 Triggers que cierran lo que se salta `aplicar_ops`, por migración:
 - **0011:** pedidos finalizados no se reescriben (arriba).

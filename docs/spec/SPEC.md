@@ -140,7 +140,7 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RF-INV-05** Offline: el stock se muestra desde caché con la etiqueta **"datos al dd/mm hh:mm"**. El "estimado" con compras pendientes queda para después del MVP (D-009).
 
 ### 7.7 Pagos, cuentas y gastos (PAG)
-- **RF-PAG-01** Registrar **cobros** a clientes (parciales permitidos) y ver saldo por pedido. La acción **"Registrar cobro y finalizar"** hace ambas cosas en una sola operación.
+- **RF-PAG-01** Registrar **cobros** a clientes (parciales permitidos) y ver saldo por pedido. La acción **"Registrar cobro y finalizar"** hace ambas cosas con un solo toque: envía el cobro y luego la finalización (dos operaciones en orden, D-027); si la finalización falla, el cobro queda registrado y el pedido sigue `confirmado` con «Finalizar» disponible.
 - **RF-PAG-02** Vista **esperando pago**: pedidos confirmados con saldo. No hay cuentas por pagar: las compras son de contado (D13).
 - **RF-PAG-03** Registrar **gastos** operativos (combustible, empaques, etc.) con categoría y valor; **permitido offline**; opcionalmente vinculados a un PV/OC. El flete de una venta no se registra aquí sino en `envio_costo` del pedido (RN-COS-04).
 - **RF-PAG-04** **Reembolsar** al cliente el dinero cobrado de un PV `cancelado` o `devuelto` (op `pago.reembolsar`). Total o por partes, hasta el cobrado neto (RN-PAG-03/04). **Solo con conexión**; nunca se encola (D-009). Pide valor, medio, motivo y, opcionalmente, referencia, fecha y qué socio puso el dinero.

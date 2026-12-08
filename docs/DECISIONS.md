@@ -30,7 +30,7 @@ La migración `0001` implementa el flujo anterior (despacho y entrega). Como **n
 
 ## D-005 · Todo es de contado y en su totalidad — 2026-11-17
 
-**Decisión (socios):** no se vende nada a crédito; las compras también se pagan al momento y completas. Por eso un pedido solo se finaliza con el **saldo en 0** (RN-VEN-05) y la acción "Registrar cobro y finalizar" hace ambas cosas en un solo paso. Reemplaza la suposición anterior (antes P-004). Las columnas de crédito del modelo siguen existiendo pero no tienen interfaz.
+**Decisión (socios):** no se vende nada a crédito; las compras también se pagan al momento y completas. Por eso un pedido solo se finaliza con el **saldo en 0** (RN-VEN-05) y la acción "Registrar cobro y finalizar" hace ambas cosas en un solo paso (*precisado por D-027: el botón envía dos ops en orden; si la finalización falla, el cobro queda*). Reemplaza la suposición anterior (antes P-004). Las columnas de crédito del modelo siguen existiendo pero no tienen interfaz.
 
 ## D-006 · WhatsApp es asunto de la web; no hay parser — 2026-11-17
 
@@ -177,7 +177,7 @@ Se especificó (solo documentación) lo que el socio aprobó en D-015: el reembo
 6. **Quién:** cualquier miembro (L6, sin roles). Se guarda quién lo registró (`created_by`) y, si se indica, qué socio puso el dinero (`pagado_por`).
 7. **Sin reembolso:** no hay acción «condonar». Si los socios deciden quedarse con el dinero (p. ej. cliente que no devuelve mercancía), el aviso «por reembolsar» queda abierto. **Pregunta para el socio (P-008):** ¿hace falta una forma de cerrar ese aviso sin devolver dinero (nota o motivo), o basta con el aviso? Por defecto: basta con el aviso.
 8. **Contabilidad:** las ventas netas, el costo y la utilidad no cambian por el reembolso (un `devuelto`/`cancelado` ya no cuenta en `v_ventas_pedido`). El dinero devuelto se ve en la columna nueva `reembolsos` de `resumen_periodo`, informativa. Caso borde conocido: un pedido finalizado un mes y devuelto en otro desaparece de las ventas del mes de la finalización (comportamiento ya existente, E11).
-9. **Sobrepago:** un cobro que dejaría lo cobrado neto por encima del total se rechaza (`E_SOBREPAGO`); también un cobro en un PV `cancelado` (`E_ESTADO`) y un cambio de totales por debajo de lo cobrado. Los cobros siguen sin op propia (se registran por T-M4-06); el control vive en triggers de `0017`, así que vale para cualquier ruta.
+9. **Sobrepago:** un cobro que dejaría lo cobrado neto por encima del total se rechaza (`E_SOBREPAGO`); también un cobro en un PV `cancelado` (`E_ESTADO`) y un cambio de totales por debajo de lo cobrado. Los cobros siguen sin op propia (*actualizado: `pago.cobrar` llega con D-027, 0020*); el control vive en triggers de `0017`, así que vale para cualquier ruta.
 10. **Errores del reembolso:** no se edita ni se borra. Un reembolso equivocado es un caso manual fuera del MVP.
 11. **No se construye:** comprobante o documento de reembolso (sin consecutivo), reembolso con transferencia automática, crédito a favor del cliente, devolución parcial de ítems.
 
@@ -221,7 +221,7 @@ Con H1 se vio que un PR por tarea genera conflictos constantes (todas las tareas
 - **RN-PRE-02 corregida** en la SPEC: el servidor fija el precio con la lista vigente y avisa `PRECIO_CAMBIO`; ya no hay PV offline (D-009).
 - **Limpieza del caché local:** se hace al iniciar sesión con un usuario distinto del recordado (T-M2-04), no al cerrar sesión.
 - **Reembolsos (0017):** códigos `E_PAGO_INMUTABLE`, `E_TOTAL`, `E_ESTADO`, `E_SOBREPAGO`; el ID de la regla va en el mensaje, no como prefijo; los cobros de un PV `cancelado`/`devuelto` no se editan ni se borran.
-- **Diferido a su tarea:** «cobrar y finalizar» atómico (T-M4-05/06) y la subida de fotos (T-M2-08).
+- **Diferido a su tarea:** «cobrar y finalizar» atómico (T-M4-05/06; *resuelto en D-027: dos ops en orden, sin atomicidad*) y la subida de fotos (T-M2-08).
 
 ## Addendum D-015 · reembolsos (T-M1-17) — 2026-11-18
 
@@ -567,7 +567,12 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 
 ## D-027 · Op `pago.cobrar` en el servidor (T-M1-21, CAM-116) — 2026-12-07
 
-- **Hallazgo:** al empezar T-M4-06 (CAM-59) se vio que el servidor no tiene ninguna op para registrar un cobro: solo `pago.reembolsar` (0017). Los cobros se insertaban por SQL en las pruebas. Es el mismo caso de D-025 (la spec decía «cobros» sin la op que los escribe) y, como allá, la regla 4 (una sola ruta de escritura) obliga a hacerla antes de la pantalla.
-- **Decisión (valor por defecto, a revisar por el socio):** migración `0020` con `pago.cobrar`, modelada sobre `pago.reembolsar`: solo con conexión (D-009), pedido en `recibido` o `confirmado`, valor entero > 0, medio válido, `E_SOBREPAGO` si el cobrado neto pasa del total, sin cambiar estado ni stock. Contrato en PLAN §4.3.
+- **Hallazgo:** al empezar T-M4-06 (CAM-59) se vio que el servidor no tiene ninguna op para registrar un cobro: solo `pago.reembolsar` (0017). Los cobros se insertaban por SQL o PostgREST directo en las pruebas. Es el mismo caso de D-025 (la spec decía «cobros» sin la op que los escribe) y, como allá, la regla 4 (una sola ruta de escritura) obliga a hacerla antes de la pantalla.
+- **Decisión (aprobada por el socio el 2026-12-08):** migración `0020` con `pago.cobrar`, con la forma de `pago.reembolsar` pero reutilizando `pv_op_bloquear`, `pv_cobrado_neto` (0019) y `oc_fecha_hecho` (0018): solo con conexión (D-009), pedido en `recibido` o `confirmado`, valor entero > 0, medio válido, `E_SOBREPAGO` si el cobrado neto pasa del total, sin cambiar estado ni stock. Contrato en PLAN §4.3.
 - **Fuera de alcance:** «cobrar y finalizar» en una sola llamada (la pantalla envía las dos ops en orden; si el cobro se aplica y la finalización falla, el pedido queda confirmado con el cobro, que es un estado válido); foto del comprobante (`soporte_path`), que no está en el MVP de cobros.
+- **Alternativas descartadas:** (a) una op genérica `pago.registrar` con `direccion`: mezcla en una función las reglas distintas de cobro y reembolso; (b) una op atómica `cobrar_y_finalizar` o un cobro dentro de `cambiar_estado`: acopla dos responsabilidades (criterio de D-025) y un `E_STOCK` o `E_ENVIO` deshace un cobro de dinero que sí entró; (c) seguir insertando en `pagos` directo bajo RLS: sin idempotencia por `op_id` ni código de error estable.
+- **Socio (2026-12-08):** acepta que «Registrar cobro y finalizar» sea un solo botón con dos ops en orden; si la finalización falla, el cobro queda y el pedido sigue `confirmado` con «Finalizar» disponible. SPEC RF-PAG-01 actualizado.
+- **`pagado_por`** en un cobro significa «socio que recibió el dinero» (quién tiene el efectivo); vacío = ausente.
+- **Deuda:** `pago.reembolsar` (0017) acepta `'-infinity'` como fecha y `NaN` como valor; se corrige en una migración posterior, no en 0020.
+- **Revisión `egm-review` (2026-12-08):** 5 etapas en `docs/revisiones/plan/cam-116-pago-cobrar/`; triage en `goldfish_review_report.md`, aplicado a PLAN §4.3, SPEC RF-PAG-01 y esta nota.
 - **Orden:** T-M1-21 (CAM-116) → T-M4-06 (CAM-59) → T-M4-05b (CAM-114).
