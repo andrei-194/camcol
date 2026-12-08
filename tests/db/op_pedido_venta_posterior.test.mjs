@@ -2,7 +2,7 @@
 // T-M1-20 (CAM-115) · RF-VEN-05/10, RN-VEN-01/02/04, RN-PAG-03/06, [E11], D-025: ops pedido_venta.cambiar_estado,
 // .editar_items y .editar_envio (solo con conexión, D-009). Contrato: PLAN §4.3.
 // La concurrencia (bloqueo `for update` del pedido) no se puede probar aquí (una sola conexión): va en
-// tests/integration/op_pedido_venta_posterior.test.mjs. Los cobros se insertan por SQL: `pago.cobrar` no existe aún.
+// tests/integration/op_pedido_venta_posterior.test.mjs. Los cobros se insertan por SQL (fixture anterior a `pago.cobrar`, T-M1-21; sigue valiendo).
 import { PGlite } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { readFileSync, existsSync } from 'node:fs';

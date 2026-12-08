@@ -70,6 +70,8 @@ export async function resumirOp(db: CaminoDB, op: OpOutbox): Promise<string> {
       return 'Editar ítems del pedido'
     case 'pedido_venta.editar_envio':
       return 'Editar envío del pedido'
+    case 'pago.cobrar':
+      return `Cobro · ${formatCOP(num(d['valor']))}`
     default:
       return op.tipo
   }

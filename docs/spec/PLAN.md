@@ -115,7 +115,7 @@ Todas solo hacia adelante. Los nombres de los CHECK de 0001 son anónimos.
 | `0017_reembolsos` | Reembolsos y control de sobrepago (T-M1-18, CAM-97) | Hecha |
 | `0018_ops_orden_compra` | Ops `orden_compra.recibir`, `orden_compra.pagar` y `orden_compra.cancelar` (T-M1-19, CAM-112) | Hecha |
 | `0019_ops_pedido_venta` | Ops `pedido_venta.cambiar_estado`, `pedido_venta.editar_items` y `pedido_venta.editar_envio` (T-M1-20, CAM-115) | Hecha |
-| `0020_op_pago_cobrar` | Op `pago.cobrar` (T-M1-21, CAM-116, D-027) | Por implementar |
+| `0020_op_pago_cobrar` | Op `pago.cobrar` (T-M1-21, CAM-116, D-027) | Hecha |
 
 Endurecimiento vigente (0004 y 0014): `set search_path` fijo en todas las funciones (`detectar_duplicados_tercero` usa `public, extensions` porque `pg_trgm` vive en `extensions`); ninguna función ejecutable por `anon`, sin excepciones; `REVOKE` de tablas a `anon`.
 
@@ -319,7 +319,7 @@ Pruebas:
 
 Salida: `{id, entidad, entidad_id, path}`. La entidad debe existir y no estar borrada → `E_REF`; `entidad` desconocida, `entidad_id` o `path` ausentes → `DATOS_INVALIDOS`. El archivo ya está en Storage (`soportes`); la op solo lo vincula, y no valida que el objeto exista en el bucket. Un fallo de subida no invalida el registro principal (RF-SYN-09).
 
-`pago.cobrar` · **Por implementar en `0020_op_pago_cobrar.sql` (T-M1-21, CAM-116, D-027).** Solo con conexión (D-009): la PWA no la encola. Registra un cobro de un pedido de venta (SPEC RF-PAG-01, RF-PAG-05, RN-PAG-01, RN-PAG-02). Es la vía única **por convención**: la RLS sigue permitiendo insertar en `pagos` por SQL o PostgREST (como D-025). Las alternativas descartadas están en D-027.
+`pago.cobrar` · **Implementada en `0020_op_pago_cobrar.sql` (T-M1-21, CAM-116, D-027).** Solo con conexión (D-009): la PWA no la encola. Registra un cobro de un pedido de venta (SPEC RF-PAG-01, RF-PAG-05, RN-PAG-01, RN-PAG-02). Es la vía única **por convención**: la RLS sigue permitiendo insertar en `pagos` por SQL o PostgREST (como D-025). Las alternativas descartadas están en D-027.
 ```json
 { "id?":"uuid", "pedido_id":"uuid", "valor":40000, "medio":"efectivo|nequi|daviplata|transferencia|tarjeta|otro",
   "fecha?":"2026-11-18", "referencia?":"…", "pagado_por?":"uuid del socio que recibió el dinero" }

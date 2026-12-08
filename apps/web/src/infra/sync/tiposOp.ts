@@ -1,6 +1,6 @@
 // Registro de tipos de operación del cliente: validación Zod del payload (PLAN §4.3) y si admiten offline.
 // Offline solo para compras (incluso recibirlas o pagarlas después), proveedores, gastos y adjuntos (D-009, regla 6, D-018). El servidor revalida todo: esto
-// solo evita enviar basura y da mensajes rápidos. Las ops posteriores del pedido de venta (D-025) requieren conexión.
+// solo evita enviar basura y da mensajes rápidos. Las ops posteriores del pedido de venta (D-025) y el cobro (D-027) requieren conexión.
 import { z } from 'zod'
 
 const texto = z.string().min(1)
@@ -81,6 +81,17 @@ const editarEnvioPedido = z.looseObject({
   envio_cobrado: z.number().min(0).optional(),
 })
 
+// Cobro de un pedido de venta (D-027, T-M1-21). El servidor decide estado, saldo y sobrepago.
+const cobrarPedido = z.looseObject({
+  id: z.string().optional(),
+  pedido_id: texto,
+  valor: z.number().int().positive(), // COP sin decimales
+  medio: z.enum(['efectivo', 'nequi', 'daviplata', 'transferencia', 'tarjeta', 'otro']),
+  fecha: z.string().optional(),
+  referencia: z.string().optional(),
+  pagado_por: z.string().optional(),
+})
+
 export interface DefTipo {
   admiteOffline: boolean
   schema: z.ZodType
@@ -99,6 +110,7 @@ export const TIPOS_OP: Record<string, DefTipo> = {
   'pedido_venta.cambiar_estado': { admiteOffline: false, schema: cambiarEstadoPedido },
   'pedido_venta.editar_items': { admiteOffline: false, schema: editarItemsPedido },
   'pedido_venta.editar_envio': { admiteOffline: false, schema: editarEnvioPedido },
+  'pago.cobrar': { admiteOffline: false, schema: cobrarPedido },
 }
 
 /** Tablas locales que admiten la marca `_pendiente`. */

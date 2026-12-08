@@ -89,8 +89,7 @@ await test('[RN-PAG-02] dos cobros simultáneos del último saldo: uno entra y e
   }
 });
 
-console.log('
-[RF-PAG-01] pago.cobrar simultáneo sobre el último saldo (T-M1-21)');
+console.log('\n[RF-PAG-01] pago.cobrar simultáneo sobre el último saldo (T-M1-21)');
 
 const cobro = (p, valor = 20000) => ({ op_id: uuid(), tipo: 'pago.cobrar', datos: { pedido_id: p, valor, medio: 'efectivo' } });
 // PV de 20.000 confirmado y SIN cobros (pedidoListo ya cobra: no sirve aquí).
