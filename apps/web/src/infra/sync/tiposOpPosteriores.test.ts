@@ -2,10 +2,12 @@
 // `recibir` y `pagar` funcionan sin conexión (D-009); `cancelar` requiere conexión y nunca se encola.
 // T-M1-20 (CAM-115) · D-025: las tres ops posteriores del pedido de venta (`cambiar_estado`, `editar_items`, `editar_envio`)
 // tampoco se encolan nunca.
+// T-M1-21 (CAM-116) · RF-PAG-01, D-027: `pago.cobrar` tampoco se encola nunca.
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CaminoDB } from '../db/db'
 import { resumirOp } from '../../ui/pendientes/resumen'
+import { formatCOP } from '../../lib/formato'
 import { TIPOS_OP } from './tiposOp'
 
 const ok = (tipo: string, datos: unknown) => TIPOS_OP[tipo]!.schema.safeParse(datos).success
@@ -103,5 +105,28 @@ describe('resumirOp de las ops posteriores', () => {
     expect(await resumirOp(db, op('pedido_venta.cambiar_estado', { pedido_id: P, estado: 'devuelto' }))).toBe('Registrar devolución del pedido')
     expect(await resumirOp(db, op('pedido_venta.editar_items', { pedido_id: P }))).toBe('Editar ítems del pedido')
     expect(await resumirOp(db, op('pedido_venta.editar_envio', { pedido_id: P }))).toBe('Editar envío del pedido')
+  })
+
+  it('[T-M1-21] el cobro dice su valor en COP', async () => {
+    const P = '33333333-3333-3333-3333-333333333333'
+    expect(await resumirOp(db, op('pago.cobrar', { pedido_id: P, valor: 40000, medio: 'nequi' }))).toBe(`Cobro · ${formatCOP(40000)}`)
+  })
+})
+
+describe('pago.cobrar en el cliente (T-M1-21)', () => {
+  const P = '55555555-5555-5555-5555-555555555555'
+  it('[RF-PAG-01][D-009] está registrado y NO admite offline', () => {
+    expect(TIPOS_OP['pago.cobrar']).toBeDefined()
+    expect(TIPOS_OP['pago.cobrar']?.admiteOffline).toBe(false)
+  })
+  it('[RF-PAG-01] exige pedido_id, valor entero positivo y un medio válido', () => {
+    expect(ok('pago.cobrar', { pedido_id: P, valor: 40000, medio: 'nequi' })).toBe(true)
+    expect(ok('pago.cobrar', { pedido_id: P, valor: 40000, medio: 'efectivo', id: P, fecha: '2026-12-08', referencia: 'x', pagado_por: P })).toBe(true)
+    expect(ok('pago.cobrar', { valor: 40000, medio: 'nequi' })).toBe(false)
+    expect(ok('pago.cobrar', { pedido_id: P, valor: 0, medio: 'nequi' })).toBe(false)
+    expect(ok('pago.cobrar', { pedido_id: P, valor: -1, medio: 'nequi' })).toBe(false)
+    expect(ok('pago.cobrar', { pedido_id: P, valor: 10.5, medio: 'nequi' })).toBe(false)
+    expect(ok('pago.cobrar', { pedido_id: P, valor: 40000 })).toBe(false)
+    expect(ok('pago.cobrar', { pedido_id: P, valor: 40000, medio: 'bitcoin' })).toBe(false)
   })
 })
