@@ -217,6 +217,12 @@ await test('[RN-PAG-02] E_ESTADO en finalizado, cancelado y devuelto (nunca ERRO
 
 await test('[RF-PAG-01] orden de validación: pedido → valor/medio → fecha → pagado_por → estado → sobrepago', async () => {
   falla(await aplicar(cobroOp({ pedido_id: uid(4041), valor: 0 })), 'E_REF');                 // pedido antes que valor
+  // id y pagado_por se convierten en su paso, no en el declare (PLAN §4.3, paso 2): el pedido va antes.
+  falla(await aplicar(cobroOp({ pedido_id: uid(4042), id: 'abc', valor: 1000 })), 'E_REF');
+  falla(await aplicar(cobroOp({ pedido_id: uid(4043), valor: 1000, pagado_por: 'x' })), 'E_REF');
+  const abierto = await crearPedido();
+  falla(await aplicar(cobroOp({ pedido_id: abierto, valor: 1000, medio: 'bitcoin', fecha: await diaMas(5) })), 'DATOS_INVALIDOS'); // medio antes que fecha
+  falla(await aplicar(cobroOp({ pedido_id: abierto, valor: 1000, fecha: await diaMas(5), pagado_por: uid(779) })), 'E_FECHA');   // fecha antes que pagado_por
   const can = await crearPedido();
   await forzar(can, 'cancelado', 'desistió');
   falla(await aplicar(cobroOp({ pedido_id: can, valor: 0 })), 'DATOS_INVALIDOS');             // valor antes que estado
