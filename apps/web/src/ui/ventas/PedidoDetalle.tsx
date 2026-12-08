@@ -5,19 +5,26 @@ import { useTerceros } from '../../application/terceros/terceros'
 import {
   accionesPedido,
   armarCambioEstado,
+  armarCobro,
   armarEdicionEnvio,
   armarEdicionItems,
   construirVistaPedido,
+  formCobroDe,
   formEnvioDe,
   lineasEdicionDe,
+  MEDIOS_COBRO,
   mensajeErrorOp,
+  pedidoTrasCobro,
   pedidoTrasEnvio,
   pedidoTrasEstado,
   pedidoTrasItems,
   textoEvento,
+  validarCobro,
   validarEnvio,
   validarLineasEdicion,
   validarMotivoPedido,
+  type DatosCobro,
+  type FormCobro,
   type FormEnvio,
   type LineaEdicion,
   type VistaPedido,
@@ -26,11 +33,12 @@ import { ETIQUETA_ESTADO_VENTA, usePedidos } from '../../application/ventas/list
 import type { Fila } from '../../infra/db/db'
 import { leerHistorialPedido, type EventoPedido } from '../../infra/supabase/historial'
 import { ErrorDominio, RequiereConexionError, type OpNueva } from '../../infra/sync/writer'
-import { formatCOP, formatCantidad } from '../../lib/formato'
+import { formatCOP, formatCantidad, hoyBogota } from '../../lib/formato'
 import { uuidV7 } from '../../lib/uuid'
 import { Aviso } from '../componentes/Aviso'
 import { Boton } from '../componentes/Boton'
 import { CampoTexto } from '../componentes/CampoTexto'
+import { Chips } from '../componentes/Chips'
 import { Dinero } from '../componentes/Dinero'
 import { EtiquetaEstado } from '../componentes/EtiquetaEstado'
 import { Pagina } from '../componentes/Pagina'
@@ -39,7 +47,7 @@ import { CampoSelect, texto } from '../catalogo/campos'
 import { fechaLegible } from '../compras/Compras'
 import { usePendientesCtx } from '../pendientes/contexto'
 
-type Panel = 'cancelar' | 'devolver' | 'items' | 'envio' | null
+type Panel = 'cancelar' | 'devolver' | 'items' | 'envio' | 'cobro' | null
 const ENTREGAS: Record<string, string> = { transportadora: 'Transportadora', propia: 'Entrega propia', recoge: 'Recoge el cliente' }
 const MEDIOS: Record<string, string> = { efectivo: 'Efectivo', nequi: 'Nequi', daviplata: 'Daviplata', transferencia: 'Transferencia', tarjeta: 'Tarjeta', otro: 'Otro' }
 const SIN_CONEXION = 'Esta acción requiere conexión. Conéctate e intenta de nuevo.'
@@ -49,7 +57,7 @@ type CargaHistorial = { fase: 'cargando' } | { fase: 'error' } | { fase: 'listo'
 /**
  * Detalle del pedido de venta (T-M4-05a, CAM-58): acciones por estado, envío, ítems, cobros e historial.
  * Todo cambio es una op de CAM-115 y solo con conexión (D-009); el servidor decide y la pantalla muestra lo que contesta.
- * «Finalizar» y el cobro llegan con T-M4-05b y T-M4-06.
+ * El cobro (`pago.cobrar`) es de T-M4-06; «Finalizar» llega con T-M4-05b.
  */
 export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHistorial?: (pedidoId: string) => Promise<EventoPedido[]> } = {}) {
   const { id = '' } = useParams()
@@ -136,7 +144,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
       else if (err instanceof ErrorDominio) {
         setMensaje({ tono: 'error', texto: mensajeErrorOp(err.codigo, err.message), origen })
         // El pedido cambió en otro lado: se trae lo vigente para que los botones y el estado se pongan al día.
-        if (err.codigo === 'E_ESTADO' || err.codigo === 'E_REF') {
+        if (err.codigo === 'E_ESTADO' || err.codigo === 'E_REF' || err.codigo === 'E_SOBREPAGO') {
           cargarHistorial()
           void refrescar().catch(() => undefined)
         }
@@ -197,6 +205,9 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
             {enviando ? 'Confirmando…' : 'Confirmar pedido'}
           </Boton>
         )}
+        {quePuede.cobrar && vista.saldo > 0 && (
+          <Boton variante={vista.estado === 'confirmado' ? 'primario' : 'secundario'} disabled={enviando} onClick={() => abrir('cobro')}>Registrar cobro</Boton>
+        )}
         {quePuede.editarItems && <Boton variante="secundario" disabled={enviando} onClick={() => abrir('items')}>Editar ítems</Boton>}
         {quePuede.envio !== 'nada' && <Boton variante="secundario" onClick={() => abrir('envio')}>{quePuede.envio === 'todo' ? 'Editar envío' : 'Completar guía'}</Boton>}
         {quePuede.cancelar && <Boton variante="peligro" disabled={enviando} onClick={() => abrir('cancelar')}>Cancelar pedido</Boton>}
@@ -227,6 +238,15 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
           alEnviar={(m) => void cambiarEstado('devuelto', m, 'devolver')}
+        />
+      )}
+      {panel === 'cobro' && quePuede.cobrar && (
+        <PanelCobro
+          vista={vista}
+          enviando={enviando}
+          avisoError={errorEnPanel}
+          alCerrar={() => setPanel(null)}
+          alEnviar={(datos) => void enviar({ tipo: 'pago.cobrar', datos }, (actual, r) => pedidoTrasCobro(actual, datos, r), 'Cobro registrado.', 'cobro')}
         />
       )}
       {panel === 'envio' && quePuede.envio !== 'nada' && (
@@ -436,6 +456,51 @@ function PanelItems({ vista, articulos, nombreArticulo, enviando, avisoError, al
       </CampoSelect>
       {avisoError}
       <Boton type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar ítems'}</Boton>
+      <Boton variante="secundario" onClick={alCerrar}>Cerrar</Boton>
+    </form>
+  )
+}
+
+function PanelCobro({ vista, enviando, avisoError, alCerrar, alEnviar }: {
+  vista: VistaPedido
+  enviando: boolean
+  avisoError: React.ReactNode
+  alCerrar: () => void
+  alEnviar: (datos: DatosCobro) => void
+}) {
+  // Id del pago fijo mientras el panel está abierto: un reintento manda el mismo pago y el mismo op_id.
+  const [pagoId] = useState(uuidV7)
+  const [f, setF] = useState<FormCobro>(() => formCobroDe(vista, hoyBogota()))
+  const [errores, setErrores] = useState<ReturnType<typeof validarCobro>>({})
+  const poner = (parcial: Partial<FormCobro>) => setF((x) => ({ ...x, ...parcial }))
+  function guardar(e: FormEvent) {
+    e.preventDefault()
+    const errs = validarCobro(f, vista, hoyBogota())
+    setErrores(errs)
+    if (Object.keys(errs).length === 0) alEnviar(armarCobro(vista.id, f, pagoId))
+  }
+  return (
+    <form aria-label="Cobro" onSubmit={guardar} noValidate className="flex flex-col gap-4">
+      <CampoTexto
+        etiqueta="Valor del cobro"
+        inputMode="numeric"
+        autoComplete="off"
+        ayuda={`Saldo por cobrar: ${formatCOP(vista.saldo)}. Puedes cobrar una parte y completar después.`}
+        value={f.valor}
+        onChange={(ev) => poner({ valor: ev.target.value })}
+        error={errores.valor}
+      />
+      <Chips
+        etiqueta="Medio de pago"
+        opciones={MEDIOS_COBRO.map((m) => m.texto)}
+        valor={MEDIOS_COBRO.find((m) => m.valor === f.medio)?.texto ?? ''}
+        alCambiar={(t) => poner({ medio: MEDIOS_COBRO.find((m) => m.texto === t)?.valor ?? 'efectivo' })}
+        error={errores.medio}
+      />
+      <CampoTexto etiqueta="Fecha del cobro" type="date" max={hoyBogota()} value={f.fecha} onChange={(ev) => poner({ fecha: ev.target.value })} error={errores.fecha} />
+      <CampoTexto etiqueta="Referencia (opcional)" autoComplete="off" value={f.referencia} onChange={(ev) => poner({ referencia: ev.target.value })} />
+      {avisoError}
+      <Boton type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar cobro'}</Boton>
       <Boton variante="secundario" onClick={alCerrar}>Cerrar</Boton>
     </form>
   )

@@ -576,3 +576,10 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Deuda:** `pago.reembolsar` (0017) acepta `'-infinity'` como fecha y `NaN` como valor; se corrige en una migración posterior, no en 0020.
 - **Revisión `egm-review` (2026-12-08):** 5 etapas en `docs/revisiones/plan/cam-116-pago-cobrar/`; triage en `goldfish_review_report.md`, aplicado a PLAN §4.3, SPEC RF-PAG-01 y esta nota.
 - **Orden:** T-M1-21 (CAM-116) → T-M4-06 (CAM-59) → T-M4-05b (CAM-114).
+
+## D-028 · Cobro en el detalle del pedido (T-M4-06, CAM-59) — 2026-12-08
+
+- **Qué:** botón «Registrar cobro» en el detalle (`/ventas/:id`) para pedidos `recibido` o `confirmado` con saldo > 0. Panel con valor (propone el saldo completo; se puede cobrar una parte), medio, fecha (hoy por defecto, no futura) y referencia opcional. Envía `pago.cobrar` solo con conexión (D-009); el pedido local suma el cobro y el saldo se recalcula; luego se pide el pull.
+- **Valores por defecto (sin decisión de negocio):** los seis medios que acepta 0020 (incluye tarjeta y otro); `pagado_por` no se pide en la pantalla (KISS; el servidor lo deja vacío). El saldo local avisa antes del sobrepago (RF-PAG-05); `E_SOBREPAGO` sale en el panel y refresca la pantalla, como `E_ESTADO`.
+- **Reintento:** el id del pago se fija al abrir el panel; con la firma de la op igual, el reintento reutiliza el `op_id` y el servidor contesta `ya_aplicada` (no cobra dos veces).
+- **Fuera de alcance:** «Registrar cobro y finalizar» (T-M4-05b, CAM-114). La vista «Esperando pago» ya existe (T-M4-04).

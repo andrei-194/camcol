@@ -1,9 +1,10 @@
 // Lógica del detalle del pedido de venta (T-M4-05a, CAM-58): vista, acciones por estado, validación, armado de las ops
-// de T-M1-20 (`pedido_venta.cambiar_estado`, `.editar_items`, `.editar_envio`) y filas locales tras aplicarlas.
+// de T-M1-20 (`pedido_venta.cambiar_estado`, `.editar_items`, `.editar_envio`) y de `pago.cobrar` (T-M4-06), y filas locales tras aplicarlas.
 // El servidor decide estado, precios, totales y stock (regla 3); aquí solo se prepara y se muestra.
 import { cobradoNeto, saldoPedido, type PagoPedido } from '../../domain/totals'
 import type { Fila } from '../../infra/db/db'
 import { parseCantidad } from '../compras/compras'
+import { parseValor } from '../gastos/gastos'
 import type { Entrega } from './pedido'
 import { parseDescuento, pesos } from './pedido'
 import { ETIQUETA_ESTADO_VENTA } from './lista'
@@ -115,6 +116,8 @@ export interface AccionesPedido {
   editarItems: boolean
   /** Qué del envío se puede editar: todo, solo transportadora y guía (finalizado) o nada. */
   envio: 'todo' | 'guia' | 'nada'
+  /** Registrar cobro (RN-PAG-02: solo recibido o confirmado); la pantalla además exige saldo > 0. */
+  cobrar: boolean
 }
 
 /** Acciones por estado (RF-VEN-05, RF-VEN-10). «Finalizar» es de T-M4-05b. */
@@ -126,6 +129,7 @@ export function accionesPedido(estado: string): AccionesPedido {
     devolver: estado === 'finalizado',
     editarItems: abierto,
     envio: abierto ? 'todo' : estado === 'finalizado' ? 'guia' : 'nada',
+    cobrar: abierto,
   }
 }
 
@@ -274,6 +278,60 @@ export function pedidoTrasItems(actual: Fila, lineas: LineaEdicion[], r: Record<
   }
 }
 
+// ---------------------------------------------------------------- cobro (T-M4-06)
+/** Medios que acepta `pago.cobrar` (0020). */
+export const MEDIOS_COBRO = [
+  { valor: 'efectivo', texto: 'Efectivo' },
+  { valor: 'nequi', texto: 'Nequi' },
+  { valor: 'daviplata', texto: 'Daviplata' },
+  { valor: 'transferencia', texto: 'Transferencia' },
+  { valor: 'tarjeta', texto: 'Tarjeta' },
+  { valor: 'otro', texto: 'Otro' },
+] as const
+
+export interface FormCobro {
+  valor: string
+  medio: string
+  fecha: string
+  referencia: string
+}
+export const formCobroDe = (v: VistaPedido, hoy: string): FormCobro => ({ valor: aPesos(Math.max(0, v.saldo)), medio: 'efectivo', fecha: hoy, referencia: '' })
+
+/** Aviso previo de sobrepago con el saldo local (RF-PAG-05); el servidor decide con `E_SOBREPAGO`. */
+export function validarCobro(f: FormCobro, v: VistaPedido, hoy: string): { valor?: string; medio?: string; fecha?: string } {
+  const e: { valor?: string; medio?: string; fecha?: string } = {}
+  if (!f.valor.trim()) e.valor = 'Escribe el valor del cobro.'
+  else {
+    const valor = parseValor(f.valor)
+    if (valor === null) e.valor = 'El valor debe ser un número entero en pesos, sin decimales.'
+    else if (valor <= 0) e.valor = 'El valor debe ser mayor que cero.'
+    else if (valor > v.saldo) e.valor = 'El cobro no puede superar el saldo del pedido.'
+  }
+  if (!MEDIOS_COBRO.some((m) => m.valor === f.medio)) e.medio = 'Elige el medio del cobro.'
+  if (!f.fecha) e.fecha = 'Elige la fecha del cobro.'
+  else if (f.fecha > hoy) e.fecha = 'La fecha no puede ser futura.'
+  return e
+}
+
+export interface DatosCobro {
+  id: string
+  pedido_id: string
+  valor: number
+  medio: string
+  fecha: string
+  referencia?: string
+}
+/** `id` lo fija la pantalla al abrir el formulario: un reintento manda el mismo pago (el servidor no lo duplica). */
+export function armarCobro(pedidoId: string, f: FormCobro, id: string): DatosCobro {
+  const ref = f.referencia.trim()
+  return { id, pedido_id: pedidoId, valor: parseValor(f.valor) ?? 0, medio: f.medio, fecha: f.fecha, ...(ref ? { referencia: ref } : {}) }
+}
+
+export function pedidoTrasCobro(actual: Fila, d: DatosCobro, r: Record<string, unknown>): Fila {
+  const pago = { id: texto(r['pago_id']) || d.id, direccion: 'cobro', pedido_venta_id: d.pedido_id, valor: d.valor, medio: d.medio, fecha: d.fecha, referencia: d.referencia ?? null }
+  return { ...actual, pagos: [...filas(actual['pagos']), pago] }
+}
+
 // ---------------------------------------------------------------- errores e historial
 /** Rechazos del servidor (PLAN §4.3) en lenguaje claro; lo desconocido muestra el mensaje del servidor. */
 export function mensajeErrorOp(codigo: string, mensaje: string): string {
@@ -292,6 +350,8 @@ export function mensajeErrorOp(codigo: string, mensaje: string): string {
       return 'Un artículo no tiene precio en la lista del cliente ni en la pública.'
     case 'E_REF':
       return 'El pedido o un artículo ya no existe. Actualiza la pantalla.'
+    case 'E_SOBREPAGO':
+      return 'El cobro supera el saldo del pedido: puede que el otro socio ya cobró. La pantalla se actualizó; revisa el saldo.'
     default: {
       // El servidor antepone `CODIGO: `; el usuario no lo necesita.
       const limpio = mensaje.replace(/^[A-Z][A-Z0-9_]*:\s*/, '').trim()

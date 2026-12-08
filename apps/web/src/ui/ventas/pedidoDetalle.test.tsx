@@ -414,7 +414,7 @@ describe('[RF-PAG-01][RF-PAG-05] registrar cobro (T-M4-06)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
     escribir(/Valor del cobro/, '23001')
     fireEvent.click(boton('Guardar cobro'))
-    expect(await screen.findByText(/saldo/i, { selector: 'p, span' })).toBeInTheDocument()
+    expect(await screen.findByText(/no puede superar el saldo/i)).toBeInTheDocument()
     expect(enviadas()).toHaveLength(0)
   })
 
