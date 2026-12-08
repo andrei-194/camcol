@@ -1,6 +1,6 @@
 # PLAN — Arquitectura técnica del MVP de Camino Col
 
-> Versión 1.3 · 2026-12-08 · Implementa `SPEC.md`. Orden de construcción en `TASKS.md`. Historial: 1.0 (2026-11-17) plan inicial; 1.1 lo alinea con lo construido (H1 cerrado; H2 en curso) y con D-009 a D-018; 1.3 añade los contratos de 0018 a 0020 (D-025 a D-027).
+> Versión 1.3 · 2026-12-08 · Implementa `SPEC.md`. Orden de construcción en `TASKS.md`. Historial: 1.0 (2026-11-17) plan inicial; 1.1 lo alinea con lo construido (H1 cerrado; H2 en curso) y con D-009 a D-018; 1.2 (2026-11-20); 1.3 añade los contratos de 0018 a 0020 (D-025 a D-027).
 > **Regla para el agente:** donde este plan dice "verificar", consulta la documentación vigente de la librería (§13) antes de escribir código; no confíes en memoria para APIs ni versiones. Los límites del plan gratuito de Supabase y las políticas de hosting cambian: verifícalos al inicio del proyecto.
 > **D-009 (ya aplicado en el cuerpo):** solo se encolan offline `orden_compra.registrar`, `orden_compra.recibir`, `orden_compra.pagar`, `tercero.crear` (proveedor), `gasto.registrar` y `adjunto.vincular`; `pedido_venta.crear` es solo online. Sin estado `bloqueada`, sin Realtime, sin stock estimado, `sync_pull` con un solo cursor, y Pendientes sin editar ni importar.
 
@@ -64,7 +64,7 @@ Estado a 2026-11-18. «Pendiente (T-…)» marca lo que aún no existe y la tare
 ├─ docs/spec/{SPEC,PLAN,TASKS}.md             existen
 ├─ supabase/
 │  ├─ config.toml                             existe
-│  ├─ migrations/0001 … 0019                  existen (0020: T-M1-21, `pago.cobrar`)
+│  ├─ migrations/0001 … 0020                  existen
 │  └─ seed.sql                                pendiente: datos de demo SOLO local
 ├─ scripts/
 │  ├─ test-db.mjs · test-integration.mjs      existen
@@ -324,7 +324,7 @@ Salida: `{id, entidad, entidad_id, path}`. La entidad debe existir y no estar bo
 { "id?":"uuid", "pedido_id":"uuid", "valor":40000, "medio":"efectivo|nequi|daviplata|transferencia|tarjeta|otro",
   "fecha?":"2026-11-18", "referencia?":"…", "pagado_por?":"uuid del socio que recibió el dinero" }
 ```
-Firma: `op_pago_cobrar(p jsonb) returns jsonb`, `SECURITY INVOKER`, `search_path = public, extensions`; fila `('pago.cobrar', 'op_pago_cobrar')` en `tipos_op`; la cubre el `REVOKE` por defecto de 0014. **No copia las validaciones de 0017** (acepta `'-infinity'` como fecha y `NaN` como valor): reutiliza `pv_op_bloquear` y `pv_cobrado_neto` (0019) y `oc_fecha_hecho` (0018).
+Firma: `op_pago_cobrar(p jsonb) returns jsonb`, `SECURITY INVOKER`, `search_path = public, extensions`; fila `('pago.cobrar', 'op_pago_cobrar')` en `tipos_op`; la cubre el `REVOKE` por defecto de 0014. **No copia las validaciones de 0017**, que acepta `'-infinity'` como fecha y `NaN` como valor: reutiliza `pv_op_bloquear` y `pv_cobrado_neto` (0019) y `oc_fecha_hecho` (0018).
 
 Orden de las validaciones (la primera que falla da el código):
 1. `pv_op_bloquear(p)`: `pedido_id` ausente o no uuid → `DATOS_INVALIDOS`; pedido inexistente o borrado → `E_REF`. Deja el pedido bloqueado (`for update`).

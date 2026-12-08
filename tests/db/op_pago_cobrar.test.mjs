@@ -64,7 +64,7 @@ const CAFE = (await one(
    values ($1, 'Café Jardín 250 g', 500, 'g', 0) returning id`, [prod])).id;
 await db.query(`insert into precios (lista_id, articulo_id, precio, cantidad_minima) values ($1,$2,20000,1)`, [PUBLICA, CAFE]);
 
-// ------------------------------------------------------------------ fixtures (por SQL, independientes de la op nueva)
+// ------------------------------------------------------------------ fixtures: el pedido se crea con la op pedido_venta.crear; estado, cobros previos y stock van por SQL
 // Pedido de 2 x 20.000 = 40.000 en `recibido`.
 const crearPedido = async (extra = {}) => {
   const x = ok(await aplicar(op('pedido_venta.crear', { pedido: { cliente_id: CLI, ...extra }, items: [{ articulo_id: CAFE, cantidad: 2 }] })));
@@ -122,7 +122,7 @@ await test('[RF-PAG-05] un segundo cobro en confirmado deja el saldo en 0', asyn
   assert.equal((await cobrosDe(id)).length, 2);
 });
 
-await test('[RN-PAG-01] E_SOBREPAGO si el cobro pasa del total, sin fila nueva', async () => {
+await test('[RN-PAG-02] E_SOBREPAGO si el cobro pasa del total, sin fila nueva', async () => {
   const id = await crearPedido();
   ok(await aplicar(cobroOp({ pedido_id: id, valor: 30000 })));
   falla(await aplicar(cobroOp({ pedido_id: id, valor: 10001 })), 'E_SOBREPAGO');

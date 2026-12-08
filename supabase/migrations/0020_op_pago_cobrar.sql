@@ -2,7 +2,7 @@
 -- Camino Col · Migración 0020: op pago.cobrar (T-M1-21, CAM-116, D-027)
 -- =====================================================================
 -- Solo hacia adelante. Registra un cobro de un pedido de venta (RF-PAG-01, RF-PAG-05). Solo con conexión (D-009).
--- Contrato en PLAN.md §4.3. No copia las validaciones de 0017 (acepta '-infinity' y NaN): reutiliza
+-- Contrato en PLAN.md §4.3. No copia las validaciones de 0017, que acepta '-infinity' y NaN: reutiliza
 -- pv_op_bloquear y pv_cobrado_neto (0019) y oc_fecha_hecho (0018). Orden de las validaciones:
 --   pedido (DATOS_INVALIDOS / E_REF) -> id -> valor y medio -> fecha -> pagado_por -> estado (E_ESTADO) -> E_SOBREPAGO.
 -- El estado se comprueba aquí: el mensaje de pagos_candado (0011) no lleva un código que aplicar_ops reconozca y
@@ -68,7 +68,7 @@ begin
     raise exception 'E_ESTADO: solo se cobra un pedido recibido o confirmado, no uno % (RN-PAG-02)', v_pv.estado;
   end if;
 
-  -- 7) sobrepago (RN-PAG-01): lo cobrado neto no pasa del total.
+  -- 7) sobrepago (RN-PAG-02): lo cobrado neto no pasa del total.
   v_neto := pv_cobrado_neto(v_pv.id);
   if v_neto + v_valor > v_pv.total then
     raise exception 'E_SOBREPAGO: el cobro (%) supera el saldo del pedido (%)', v_valor, v_pv.total - v_neto;

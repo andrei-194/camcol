@@ -101,7 +101,7 @@ const pedidoSinCobro = async () => {
   return p;
 };
 
-await test('[RF-PAG-01][RN-PAG-01] 10 rondas de pago.cobrar simultáneo por aplicar_ops (dos socios): un ok y un E_SOBREPAGO; neto = total', async () => {
+await test('[RF-PAG-01][RN-PAG-02] 10 rondas de pago.cobrar simultáneo por aplicar_ops (dos socios): un ok y un E_SOBREPAGO; neto = total', async () => {
   for (let ronda = 1; ronda <= 10; ronda++) {
     const p = await pedidoSinCobro();
     const [a, b] = await Promise.all([aplicarOps(socioA.token, [cobro(p)]), aplicarOps(socioB.token, [cobro(p)])]);
