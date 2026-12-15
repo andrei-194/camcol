@@ -13,6 +13,25 @@
 
 ---
 
+## Plan MVP (D-031, 2026-12-14)
+
+**Meta:** los dos socios registran con datos reales, desde sus teléfonos, ventas, cobros, compras, gastos y stock, ven el tablero y tienen un respaldo probado. Este plan manda sobre el orden por hitos; los bloques M0 a M8 siguen siendo el detalle de cada tarea.
+
+| Ola | Qué entra (en orden) | Release |
+|---|---|---|
+| 1 · Cerrar la venta | CAM-66 stock; verificación en teléfono y PR #33 a `main` | `release/h3-operacion` |
+| 2 · Teléfonos reales | CAM-82 despliegue con HTTPS (sin datos reales), CAM-84 spike en iPhone, CAM-10 protección de `main` | — |
+| 3 · Operar | CAM-68 ajustes y mermas; CAM-118 inventario inicial; CAM-70 a 73 tablero; CAM-75 backup y restauración; CAM-76 keep-alive; CAM-78 (solo cabeceras y secretos); CAM-83 UAT y carga de datos reales | `release/mvp` |
+| 4 · v1.1 (después de salir) | CAM-98 reembolsos; CAM-113 reembolso del anticipo de una compra cancelada; CAM-60 y CAM-64 documentos y PDF; CAM-63, 67, 69, 74, 77, 79, 80, 81 | por definir |
+
+**Controles:** por tarea, prueba primero, todo en verde y `egm-lite` (`egm-review` además si hay migración, contrato o regla de negocio nueva). Por ola, prueba en teléfono a 360 px. Datos reales solo con despliegue, backup restaurado, inventario inicial y UAT aprobados. Alcance congelado: una idea nueva va a v1.1, salvo que impida vender, cobrar o cuadrar el stock.
+
+**Dependencias que cambian para el MVP:** CAM-82 se despliega antes del backup (CAM-75) porque todavía no hay datos reales, y el UAT (CAM-83) no espera los E2E completos (CAM-81).
+
+**Reparto:** el agente hace specs, pruebas, código, despliegue guiado y Linear; los socios lanzan `/egm:*`, prueban en teléfono, crean las cuentas de producción y deciden negocio.
+
+---
+
 ## M0 — Arranque del repositorio
 **Meta:** proyecto reproducible con CI verde y la migración 0001 corriendo en local.
 
@@ -106,6 +125,7 @@
 - [ ] **T-M6-02** ([CAM-67](https://linear.app/caminocol/issue/CAM-67)) Kardex por artículo (online). Cierra: RF-INV-02.
 - [ ] **T-M6-03** ([CAM-68](https://linear.app/caminocol/issue/CAM-68)) Ajustes y mermas con motivo (online). Cierra: RF-INV-03, RN-INV-01.
 - [ ] **T-M6-04** ([CAM-69](https://linear.app/caminocol/issue/CAM-69)) Lotes y alerta de vencimiento (≤ 60 días, informativa). Cierra: RF-INV-04, L2.
+- [ ] **T-M6-05** ([CAM-118](https://linear.app/caminocol/issue/CAM-118)) Pantalla de **inventario inicial** (compra de apertura): proveedor «Inventario inicial», recepción total y sin pagos; el servidor ya lo soporta (T-M1-12). Cierra en la interfaz: RF-COM-01 (modalidad `apertura`), RN-COM-04. MVP, ola 3 (D-031).
 
 ## M7 — Dashboard
 - [ ] **T-M7-01** ([CAM-70](https://linear.app/caminocol/issue/CAM-70)) Selector de periodo (hoy/semana/mes) con comparación contra el periodo anterior, e indicadores de ventas, costo, ganancia, margen, unidades, pedidos, ticket promedio, gastos y utilidad neta. Cierra: RF-DSH-01/02, [E10].
@@ -126,6 +146,9 @@
 - [ ] **T-M8-09** ([CAM-83](https://linear.app/caminocol/issue/CAM-83)) **UAT con ambos socios en dispositivos reales** (iPhone y Android): checklist abajo. Cierra: métrica de éxito de la spec.
 
 ### Checklist UAT (T-M8-09)
+
+Para el MVP (D-031) se omiten emitir y compartir la remisión (paso 6, CAM-60) y se añade cargar el inventario inicial y registrar un ajuste antes del paso 2.
+
 1. Instalar la PWA en ambos teléfonos y abrir en modo avión.
 2. Socia en modo avión: capturar un proveedor nuevo con foto y GPS, y una compra inmediata de 3 artículos.
 3. Verificar ⏳, stock "estimado" y que **nada** se sube solo.
@@ -138,7 +161,7 @@
 10. Restaurar el backup en local y verificar conteos.
 
 ## Orden y dependencias
-`M0 → M1 → M2 → (M3 ∥ M5.5) → M4 → M5 → M6 → M7 → M8`. M1 y M2 son la columna vertebral: **no empezar M4/M5 antes de que el E2E de M2 pase.**
+Hasta salir manda el «Plan MVP» de arriba (D-031). Orden por bloques: `M0 → M1 → M2 → (M3 ∥ M5.5) → M4 → M5 → M6 → M7 → M8`. M1 y M2 son la columna vertebral: **no empezar M4/M5 antes de que el E2E de M2 pase.**
 
 ## Preguntas abiertas (el agente asume el valor por defecto y lo registra en `docs/DECISIONS.md`)
 | ID | Pregunta | Default |

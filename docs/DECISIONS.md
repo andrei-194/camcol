@@ -596,3 +596,10 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Qué:** en un pedido `confirmado`, si hay saldo se ofrece «Registrar cobro y finalizar» (además de «Registrar cobro»); con saldo 0, «Finalizar pedido». Las dos piden confirmar en un panel que avisa que se descuenta el inventario (RNF-UX-03). Son dos ops en orden (D-027): la finalización solo se envía si el cobro entró; si falla, el cobro queda y el pedido sigue `confirmado`.
 - **Valores por defecto:** al cobrar y finalizar, el valor debe ser el saldo completo (un abono va por «Registrar cobro»). La pantalla bloquea antes de cobrar lo que ya sabe que el servidor rechazará por envío (transportadora sin costo); el stock y el pago los decide solo el servidor.
 
+## D-031 · Plan MVP por olas — 2026-12-14
+
+- **Decisión (aprobada por el socio):** se sale con cuatro olas (detalle en «Plan MVP» de `TASKS.md`) en lugar del orden H3 → H4 → H5. Se adelanta el despliegue para probar en teléfonos reales y el MVP se publica con `release/mvp`.
+- **Fuera del MVP:** PDF y documentos por WhatsApp (CAM-60, CAM-64) y la pantalla de reembolsos (CAM-98).
+- **Dentro del MVP:** el tablero (CAM-70 a 73); el socio no quiere salir sin él.
+- **Nueva tarea:** pantalla de inventario inicial (T-M6-05, CAM-118); la spec ya la cubre (RF-COM-01, RN-COM-04).
+- **CAM-113 (regla de negocio):** el anticipo de una compra cancelada se debe poder registrar como reembolso sobre esa misma compra. Va en v1.1; antes de implementarlo se escribe en `SPEC.md` y `PLAN.md` y pasa por `egm-review`.

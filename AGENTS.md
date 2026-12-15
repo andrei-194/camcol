@@ -79,7 +79,7 @@ Plugin `egm@egm` (repo `google/elephant-goldfish-model`; instalar con `claude pl
 5. El **PR único** `release/<hito>` → `main` se abre en borrador al integrar la primera tarea (GitHub no deja abrir un PR sin commits propios; así el CI corre en cada push) y se marca listo al cerrar el hito; lo revisa y fusiona el socio. Su descripción lista las tareas `CAM-n`, el estado de las pruebas y la verificación manual pendiente.
 6. Un arreglo urgente sobre `main` va en rama desde `main` con su propio PR; después se fusiona `main` en la release.
 
-**Orden:** H1 → H2 → H3 → H4 → H5. No empezar H3 hasta que pase el E2E de H2 (T-M2-09).
+**Orden:** hasta salir manda el «Plan MVP» de `TASKS.md` (D-031). Los hitos siguen H1 → H2 → H3 → H4 → H5. No empezar H3 hasta que pase el E2E de H2 (T-M2-09).
 
 ## Reglas no negociables
 

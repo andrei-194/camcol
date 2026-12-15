@@ -1,6 +1,6 @@
 # Roadmap de Camino
 
-Última actualización: 2026-11-18. Decisión de base: [ADR-0004](../adr/0004-plataforma-propia-pwa-supabase.md), que reemplaza a [ADR-0003](../adr/0003-odoo-como-back-office.md).
+Última actualización: 2026-12-14. Decisión de base: [ADR-0004](../adr/0004-plataforma-propia-pwa-supabase.md), que reemplaza a [ADR-0003](../adr/0003-odoo-como-back-office.md).
 
 ## Qué estamos construyendo
 
@@ -10,7 +10,18 @@ El negocio no cambia; cambia la herramienta. Fuente de verdad: `docs/spec/` (`SP
 
 **Métrica de éxito (UAT):** la socia registra una compra en finca sin señal y la sube después, de forma consciente; ambos ven stock y dashboard correctos; un pedido de WhatsApp se registra en menos de 60 s y recorre todos sus estados sin errores de inventario.
 
-## Estado actual (2026-11-18)
+## Plan MVP (D-031, 2026-12-14)
+
+Manda sobre los hitos y ciclos de abajo, que quedan como referencia. El detalle y los controles están en `TASKS.md`.
+
+1. **Cerrar la venta:** stock (CAM-66), verificación en teléfono y PR #33 a `main`.
+2. **Teléfonos reales:** desplegar pronto, sin datos reales; spike en iPhone; proteger `main`.
+3. **Operar (`release/mvp`):** ajustes, inventario inicial, tablero, backup restaurado, keep-alive, seguridad básica y UAT con datos reales.
+4. **v1.1:** reembolsos, documentos y PDF por WhatsApp, necesidades de compra, kardex, lotes y endurecimiento restante.
+
+En Linear: la ola 1 usa el hito H3 y las olas 2, 3 y v1.1 tienen hito propio. Las fechas se recalibran al desplegar (ola 2).
+
+## Estado al 2026-11-18
 
 **H1 Cimientos: cerrado (PR #12 a #20).** La base de datos implementa el flujo `recibido → confirmado → finalizado`, `aplicar_ops` idempotente con todas sus operaciones, `sync_pull`, candados de seguridad (pedidos finalizados, escritura directa, funciones sin acceso de `anon`) y pruebas de integración reales contra Supabase local (RLS por JWT, concurrencia). Las decisiones de la auditoría están en D-015.
 
