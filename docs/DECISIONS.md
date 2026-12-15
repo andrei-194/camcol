@@ -590,3 +590,9 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Decisión (aprobada por el socio):** `total` se redondea al peso más cercano (RN-VEN-06, contrato en PLAN §4.3).
 - **Valores por defecto (sin decisión de negocio):** la mitad sube (`round` de Postgres); `subtotal` e `impuestos` conservan centavos; un pedido `finalizado`, `devuelto` o `cancelado` no se corrige ni se vuelve a calcular; las compras no cambian.
 - **Alternativas descartadas:** (a) redondear cada línea o el precio con descuento: cambia precios pactados, subtotal y utilidad; (b) aceptar cobros con centavos: no se pueden pagar en efectivo ni con las apps; (c) finalizar con saldo < 1 peso: debilita RN-VEN-05 y deja saldos fantasma.
+
+## D-030 · «Registrar cobro y finalizar» en el detalle (T-M4-05b, CAM-114) — 2026-12-14
+
+- **Qué:** en un pedido `confirmado`, si hay saldo se ofrece «Registrar cobro y finalizar» (además de «Registrar cobro»); con saldo 0, «Finalizar pedido». Las dos piden confirmar en un panel que avisa que se descuenta el inventario (RNF-UX-03). Son dos ops en orden (D-027): la finalización solo se envía si el cobro entró; si falla, el cobro queda y el pedido sigue `confirmado`.
+- **Valores por defecto:** al cobrar y finalizar, el valor debe ser el saldo completo (un abono va por «Registrar cobro»). La pantalla bloquea antes de cobrar lo que ya sabe que el servidor rechazará por envío (transportadora sin costo); el stock y el pago los decide solo el servidor.
+

@@ -9,6 +9,7 @@ import {
   armarEdicionEnvio,
   armarEdicionItems,
   construirVistaPedido,
+  faltaParaFinalizar,
   formCobroDe,
   formEnvioDe,
   lineasEdicionDe,
@@ -47,12 +48,16 @@ import { CampoSelect, texto } from '../catalogo/campos'
 import { fechaLegible } from '../compras/Compras'
 import { usePendientesCtx } from '../pendientes/contexto'
 
-type Panel = 'cancelar' | 'devolver' | 'items' | 'envio' | 'cobro' | null
+type Panel = 'cancelar' | 'devolver' | 'items' | 'envio' | 'cobro' | 'cobrarYFinalizar' | 'finalizar' | null
 const ENTREGAS: Record<string, string> = { transportadora: 'Transportadora', propia: 'Entrega propia', recoge: 'Recoge el cliente' }
 const MEDIOS: Record<string, string> = Object.fromEntries(MEDIOS_COBRO.map((m) => [m.valor, m.texto]))
 const SIN_CONEXION = 'Esta acción requiere conexión. Conéctate e intenta de nuevo.'
 const COBRO_REGISTRADO = 'Cobro registrado.'
 const COBRO_INCIERTO = 'Se perdió la conexión y no sabemos si el cobro quedó registrado. Revisa los cobros; si reintentas desde aquí no se duplica.'
+
+const FINALIZAR_INCIERTO = 'Se perdió la conexión y no sabemos si el pedido quedó finalizado. Revisa el estado; si reintentas desde aquí no se descuenta dos veces.'
+const COBRADO_SIN_FINALIZAR = 'El cobro quedó registrado, pero el pedido no se finalizó. '
+const AVISO_FINALIZAR = 'Al finalizar se descuenta el inventario y el pedido queda cerrado; solo se deshace con una devolución.'
 
 /** Cobro enviado sin respuesta. Vive fuera de la pantalla para que cerrar el panel o salir no genere otro pago. */
 interface CobroSinConfirmar {
@@ -71,7 +76,8 @@ type CargaHistorial = { fase: 'cargando' } | { fase: 'error' } | { fase: 'listo'
 /**
  * Detalle del pedido de venta (T-M4-05a, CAM-58): acciones por estado, envío, ítems, cobros e historial.
  * Todo cambio es una op de CAM-115 y solo con conexión (D-009); el servidor decide y la pantalla muestra lo que contesta.
- * El cobro (`pago.cobrar`) es de T-M4-06; «Finalizar» llega con T-M4-05b.
+ * El cobro (`pago.cobrar`) es de T-M4-06. «Registrar cobro y finalizar» (T-M4-05b) son dos ops en orden (D-027):
+ * si la finalización falla, el cobro queda y el pedido sigue `confirmado` con «Finalizar pedido».
  */
 export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHistorial?: (pedidoId: string) => Promise<EventoPedido[]> } = {}) {
   const { id = '' } = useParams()
@@ -126,10 +132,17 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
   const cliente = terceros.fase === 'listo' ? terceros.terceros.find((t) => t.id === vista.clienteId) : undefined
   const etiqueta = ETIQUETA_ESTADO_VENTA[vista.estado] ?? { texto: vista.estado || 'Sin estado', tono: 'neutro' as const }
 
-  /** Envía la op solo con conexión; si se aplicó, suma el cambio a la fila que haya AHORA en Dexie y pide el pull. */
-  async function enviar(op: Omit<OpNueva, 'soloEnLinea' | 'opId'>, alAplicar: (actual: Fila, resultado: Fila) => Fila, ok: string, origen: Panel = null) {
-    if (!escritor) return setMensaje({ tono: 'error', texto: 'La aplicación aún no está lista. Intenta de nuevo.' })
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return setMensaje({ tono: 'error', texto: SIN_CONEXION })
+  /**
+   * Envía la op solo con conexión; si se aplicó, suma el cambio a la fila que haya AHORA en Dexie y pide el pull.
+   * Contesta si quedó aplicada. `antes` encabeza los errores de una op que sigue a otra ya aplicada.
+   */
+  async function enviar(op: Omit<OpNueva, 'soloEnLinea' | 'opId'>, alAplicar: (actual: Fila, resultado: Fila) => Fila, ok: string, origen: Panel = null, antes = ''): Promise<boolean> {
+    const fallo = (textoError: string) => {
+      setMensaje({ tono: 'error', texto: `${antes}${textoError}`, origen })
+      return false
+    }
+    if (!escritor) return fallo('La aplicación aún no está lista. Intenta de nuevo.')
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return fallo(SIN_CONEXION)
     setEnviando(true)
     setMensaje(null)
     const cobro = op.tipo === 'pago.cobrar' ? (op.datos as DatosCobro) : null
@@ -138,11 +151,12 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
     if (pendiente && JSON.stringify([op.tipo, pendiente.datos]) === firma) intento.current = { firma, opId: pendiente.opId }
     else if (intento.current?.firma !== firma) intento.current = { firma, opId: uuidV7() }
     const opId = intento.current.opId
+    const finaliza = op.tipo === 'pedido_venta.cambiar_estado' && (op.datos as { estado?: string }).estado === 'finalizado'
     const sinRespuesta = () => {
-      if (!cobro) return setMensaje({ tono: 'error', texto: SIN_CONEXION, origen })
-      cobrosSinConfirmar(db).set(id, { datos: cobro, opId })
-      setMensaje({ tono: 'error', texto: COBRO_INCIERTO, origen })
+      if (!cobro && !finaliza) return fallo(SIN_CONEXION)
+      if (cobro) cobrosSinConfirmar(db).set(id, { datos: cobro, opId })
       void refrescar().catch(() => undefined)
+      return fallo(cobro ? COBRO_INCIERTO : FINALIZAR_INCIERTO)
     }
     try {
       const r = await escritor.commit({ ...op, soloEnLinea: true, opId })
@@ -161,24 +175,32 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
       setPanel(null)
       cargarHistorial()
       void refrescar().catch(() => undefined)
+      return true
     } catch (err) {
-      if (err instanceof RequiereConexionError) sinRespuesta()
+      if (err instanceof RequiereConexionError) return sinRespuesta()
       else if (err instanceof ErrorDominio) {
         // El id del pago ya existe: el intento anterior sí entró, aunque su respuesta se perdió.
-        if (cobro && err.codigo === 'E_DUPLICADO') return cerrarCobro('El intento anterior sí quedó registrado. Revisa los cobros antes de registrar otro.')
+        if (cobro && err.codigo === 'E_DUPLICADO') {
+          cerrarCobro('El intento anterior sí quedó registrado. Revisa los cobros antes de registrar otro.')
+          return false
+        }
         // PLAN §4.3: un reintento puede responder así aunque el cobro sí entró; se relee el pedido.
         if (cobro && (err.codigo === 'E_SOBREPAGO' || err.codigo === 'E_ESTADO')) {
           await refrescar().catch(() => undefined)
           const actual = await db.pedidos_venta.get(id)
-          if (actual && construirVistaPedido(actual).cobros.some((c) => c.id === cobro.id)) return cerrarCobro(COBRO_REGISTRADO)
+          if (actual && construirVistaPedido(actual).cobros.some((c) => c.id === cobro.id)) {
+            cerrarCobro(COBRO_REGISTRADO)
+            return true
+          }
         }
-        setMensaje({ tono: 'error', texto: mensajeErrorOp(err.codigo, err.message), origen })
+        fallo(mensajeErrorOp(err.codigo, err.message))
         // El pedido cambió en otro lado: se trae lo vigente para que los botones y el estado se pongan al día.
         if (err.codigo === 'E_ESTADO' || err.codigo === 'E_REF' || err.codigo === 'E_SOBREPAGO') {
           cargarHistorial()
           void refrescar().catch(() => undefined)
         }
-      } else setMensaje({ tono: 'error', texto: 'No se pudo guardar. Intenta de nuevo.', origen })
+      } else fallo('No se pudo guardar. Intenta de nuevo.')
+      return false
     } finally {
       setEnviando(false)
     }
@@ -195,6 +217,15 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
   }
   const yaLlego = (pagoId: string) => vista.cobros.some((c) => c.id === pagoId)
 
+  const finalizar = (ok: string, origen: Panel = null, antes = '') =>
+    enviar({ tipo: 'pedido_venta.cambiar_estado', datos: armarCambioEstado(id, 'finalizado') }, (actual, r) => pedidoTrasEstado(actual, r), ok, origen, antes)
+  const cobrar = (datos: DatosCobro, origen: Panel) =>
+    enviar({ tipo: 'pago.cobrar', datos }, (actual, r) => pedidoTrasCobro(actual, datos, r), COBRO_REGISTRADO, origen)
+  /** RF-PAG-01, D-027: el cobro y, solo si entró, la finalización. */
+  async function cobrarYFinalizar(datos: DatosCobro) {
+    if (await cobrar(datos, 'cobrarYFinalizar')) await finalizar('Cobro registrado y pedido finalizado.', null, COBRADO_SIN_FINALIZAR)
+  }
+
   const cambiarEstado = (estado: 'confirmado' | 'cancelado' | 'devuelto', motivo = '', origen: Panel = null) =>
     enviar(
       { tipo: 'pedido_venta.cambiar_estado', datos: armarCambioEstado(id, estado, motivo) },
@@ -204,7 +235,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
     )
 
   const abrir = (p: Exclude<Panel, null>) => {
-    const pendiente = p === 'cobro' ? cobrosSinConfirmar(db).get(id) : undefined
+    const pendiente = p === 'cobro' || p === 'cobrarYFinalizar' ? cobrosSinConfirmar(db).get(id) : undefined
     if (pendiente && yaLlego(pendiente.datos.id)) return cerrarCobro(COBRO_REGISTRADO)
     setMensaje(null)
     setPanel((a) => (a === p ? null : p))
@@ -248,9 +279,10 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
             {enviando ? 'Confirmando…' : 'Confirmar pedido'}
           </Boton>
         )}
-        {quePuede.cobrar && vista.saldo > 0 && (
-          <Boton variante={vista.estado === 'confirmado' ? 'primario' : 'secundario'} disabled={enviando} onClick={() => abrir('cobro')}>Registrar cobro</Boton>
-        )}
+        {quePuede.finalizar && (vista.saldo > 0
+          ? <Boton disabled={enviando} onClick={() => abrir('cobrarYFinalizar')}>Registrar cobro y finalizar</Boton>
+          : <Boton disabled={enviando} onClick={() => abrir('finalizar')}>Finalizar pedido</Boton>)}
+        {quePuede.cobrar && vista.saldo > 0 && <Boton variante="secundario" disabled={enviando} onClick={() => abrir('cobro')}>Registrar cobro</Boton>}
         {quePuede.editarItems && <Boton variante="secundario" disabled={enviando} onClick={() => abrir('items')}>Editar ítems</Boton>}
         {quePuede.envio !== 'nada' && <Boton variante="secundario" onClick={() => abrir('envio')}>{quePuede.envio === 'todo' ? 'Editar envío' : 'Completar guía'}</Boton>}
         {quePuede.cancelar && <Boton variante="peligro" disabled={enviando} onClick={() => abrir('cancelar')}>Cancelar pedido</Boton>}
@@ -292,7 +324,29 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
-          alEnviar={(datos) => void enviar({ tipo: 'pago.cobrar', datos }, (actual, r) => pedidoTrasCobro(actual, datos, r), COBRO_REGISTRADO, 'cobro')}
+          alEnviar={(datos) => void cobrar(datos, 'cobro')}
+        />
+      )}
+      {panel === 'cobrarYFinalizar' && quePuede.finalizar && (
+        <PanelCobro
+          finaliza={{ falta: faltaParaFinalizar(vista) }}
+          vista={vista}
+          previo={cobrosSinConfirmar(db).get(id)?.datos}
+          yaLlego={yaLlego}
+          alConfirmar={() => cerrarCobro(COBRO_REGISTRADO)}
+          enviando={enviando}
+          avisoError={errorEnPanel}
+          alCerrar={() => setPanel(null)}
+          alEnviar={(datos) => void cobrarYFinalizar(datos)}
+        />
+      )}
+      {panel === 'finalizar' && quePuede.finalizar && (
+        <PanelFinalizar
+          falta={faltaParaFinalizar(vista)}
+          enviando={enviando}
+          avisoError={errorEnPanel}
+          alCerrar={() => setPanel(null)}
+          alConfirmar={() => void finalizar('Pedido finalizado.', 'finalizar')}
         />
       )}
       {panel === 'envio' && quePuede.envio !== 'nada' && (
@@ -507,7 +561,35 @@ function PanelItems({ vista, articulos, nombreArticulo, enviando, avisoError, al
   )
 }
 
-function PanelCobro({ vista, previo, yaLlego, alConfirmar, enviando, avisoError, alCerrar, alEnviar }: {
+/** RNF-UX-03: finalizar es irreversible y se confirma aparte. */
+function PanelFinalizar({ falta, enviando, avisoError, alCerrar, alConfirmar }: {
+  falta?: string
+  enviando: boolean
+  avisoError: React.ReactNode
+  alCerrar: () => void
+  alConfirmar: () => void
+}) {
+  return (
+    <form
+      aria-label="Finalizar"
+      onSubmit={(e) => {
+        e.preventDefault()
+        alConfirmar()
+      }}
+      noValidate
+      className="flex flex-col gap-4"
+    >
+      <Aviso tono="advertencia">{falta ?? AVISO_FINALIZAR}</Aviso>
+      {avisoError}
+      <Boton type="submit" disabled={enviando || !!falta}>{enviando ? 'Guardando…' : 'Confirmar finalización'}</Boton>
+      <Boton variante="secundario" onClick={alCerrar}>No finalizar</Boton>
+    </form>
+  )
+}
+
+function PanelCobro({ finaliza, vista, previo, yaLlego, alConfirmar, enviando, avisoError, alCerrar, alEnviar }: {
+  /** Presente si al guardar también se finaliza (T-M4-05b): exige el saldo completo. */
+  finaliza?: { falta?: string }
   vista: VistaPedido
   previo?: DatosCobro
   yaLlego: (pagoId: string) => boolean
@@ -530,17 +612,18 @@ function PanelCobro({ vista, previo, yaLlego, alConfirmar, enviando, avisoError,
     e.preventDefault()
     // Antes de validar: si el pull ya trajo este pago, el saldo local ya lo descontó.
     if (yaLlego(pagoId)) return alConfirmar()
-    const errs = validarCobro(f, vista, hoyBogota())
+    const errs = validarCobro(f, vista, hoyBogota(), !!finaliza)
     setErrores(errs)
     if (Object.keys(errs).length === 0) alEnviar(armarCobro(vista.id, f, pagoId))
   }
   return (
     <form aria-label="Cobro" onSubmit={guardar} noValidate className="flex flex-col gap-4">
+      {finaliza && <Aviso tono="advertencia">{finaliza.falta ?? AVISO_FINALIZAR}</Aviso>}
       <CampoTexto
         etiqueta="Valor del cobro"
         inputMode="numeric"
         autoComplete="off"
-        ayuda={`Saldo por cobrar: ${formatCOP(vista.saldo)}. Puedes cobrar una parte y completar después.`}
+        ayuda={`Saldo por cobrar: ${formatCOP(vista.saldo)}. ${finaliza ? 'Para finalizar se cobra completo.' : 'Puedes cobrar una parte y completar después.'}`}
         value={f.valor}
         onChange={(ev) => poner({ valor: ev.target.value })}
         error={errores.valor}
@@ -555,7 +638,7 @@ function PanelCobro({ vista, previo, yaLlego, alConfirmar, enviando, avisoError,
       <CampoTexto etiqueta="Fecha del cobro" type="date" max={hoyBogota()} value={f.fecha} onChange={(ev) => poner({ fecha: ev.target.value })} error={errores.fecha} />
       <CampoTexto etiqueta="Referencia (opcional)" autoComplete="off" value={f.referencia} onChange={(ev) => poner({ referencia: ev.target.value })} />
       {avisoError}
-      <Boton type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar cobro'}</Boton>
+      <Boton type="submit" disabled={enviando || !!finaliza?.falta}>{enviando ? 'Guardando…' : finaliza ? 'Cobrar y finalizar' : 'Guardar cobro'}</Boton>
       <Boton variante="secundario" onClick={alCerrar}>Cerrar</Boton>
     </form>
   )

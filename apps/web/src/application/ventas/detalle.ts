@@ -118,9 +118,11 @@ export interface AccionesPedido {
   envio: 'todo' | 'guia' | 'nada'
   /** Registrar cobro (RN-PAG-02: solo recibido o confirmado); la pantalla además exige saldo > 0. */
   cobrar: boolean
+  /** Finalizar (RN-VEN-05: además exige saldo 0); la pantalla ofrece cobrar y finalizar si falta plata. */
+  finalizar: boolean
 }
 
-/** Acciones por estado (RF-VEN-05, RF-VEN-10). «Finalizar» es de T-M4-05b. */
+/** Acciones por estado (RF-VEN-05, RF-VEN-10). */
 export function accionesPedido(estado: string): AccionesPedido {
   const abierto = estado === 'recibido' || estado === 'confirmado'
   return {
@@ -130,7 +132,15 @@ export function accionesPedido(estado: string): AccionesPedido {
     editarItems: abierto,
     envio: abierto ? 'todo' : estado === 'finalizado' ? 'guia' : 'nada',
     cobrar: abierto,
+    finalizar: estado === 'confirmado',
   }
+}
+
+/** Lo que el servidor rechazaría al finalizar y ya se ve aquí (`E_ENVIO`); stock y pago los decide él. */
+export function faltaParaFinalizar(v: VistaPedido): string | undefined {
+  if (!v.entregaTipo) return 'Elige el tipo de entrega en «Editar envío» antes de finalizar.'
+  if (v.entregaTipo === 'transportadora' && v.envioCosto <= 0) return 'Con transportadora hay que indicar el costo del envío en «Editar envío» antes de finalizar.'
+  return undefined
 }
 
 // ---------------------------------------------------------------- estado
@@ -298,7 +308,7 @@ export interface FormCobro {
 export const formCobroDe = (v: VistaPedido, hoy: string): FormCobro => ({ valor: aPesos(Math.max(0, v.saldo)), medio: 'efectivo', fecha: hoy, referencia: '' })
 
 /** Aviso previo de sobrepago con el saldo local (RF-PAG-05); el servidor decide con `E_SOBREPAGO`. */
-export function validarCobro(f: FormCobro, v: VistaPedido, hoy: string): { valor?: string; medio?: string; fecha?: string } {
+export function validarCobro(f: FormCobro, v: VistaPedido, hoy: string, completo = false): { valor?: string; medio?: string; fecha?: string } {
   const e: { valor?: string; medio?: string; fecha?: string } = {}
   if (!f.valor.trim()) e.valor = 'Escribe el valor del cobro.'
   else {
@@ -306,6 +316,7 @@ export function validarCobro(f: FormCobro, v: VistaPedido, hoy: string): { valor
     if (valor === null) e.valor = 'El valor debe ser un número entero en pesos, sin decimales.'
     else if (valor <= 0) e.valor = 'El valor debe ser mayor que cero.'
     else if (validarTopeCobro(v.total, v.cobrado, valor)) e.valor = 'El cobro no puede superar el saldo del pedido.'
+    else if (completo && valor < v.saldo) e.valor = 'Para finalizar hay que cobrar el saldo completo. Para un abono usa «Registrar cobro».'
   }
   if (!MEDIOS_COBRO.some((m) => m.valor === f.medio)) e.medio = 'Elige el medio del cobro.'
   if (!f.fecha) e.fecha = 'Elige la fecha del cobro.'
