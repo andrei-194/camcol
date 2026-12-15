@@ -4,10 +4,10 @@
 // `pv_recalcular` y `trg_pv_totales` (0001) y `v_ventas_pedido`, con la prueba de paridad `domain/paridad.test.ts`:
 //   subtotal  = Σ round(cantidad × precio_unitario, 2)                      por línea
 //   impuestos = Σ round(cantidad × precio_unitario × tasa / 100, 2)         por línea
-//   total     = subtotal − descuento_valor + impuestos + envio_cobrado
+//   total     = round(subtotal − descuento_valor + impuestos + envio_cobrado)   al peso (`pv_total`, 0021; RN-VEN-06)
 // `round` de Postgres sobre numeric redondea la mitad hacia afuera del cero. Para no depender del punto flotante,
 // todo se calcula con enteros BigInt en la escala de cada columna (cantidad 3 decimales, dinero 2, tasa 2, costo 4).
-// Las entradas deben respetar esas escalas (son las de las columnas numeric); las salidas son pesos con ≤ 2 decimales.
+// Las entradas deben respetar esas escalas (son las de las columnas numeric); las salidas son pesos con ≤ 2 decimales (el total, entero).
 
 export interface ItemPedido {
   /** numeric(12,3) */
@@ -69,7 +69,8 @@ export const totalesEnCentavos = (e: EntradaTotales) => {
   }
   const descuento = escalar(e.descuentoValor ?? 0, 2)
   const envio = escalar(e.envioCobrado ?? 0, 2)
-  return { subtotal, descuento, impuestos, envio, total: subtotal - descuento + impuestos + envio }
+  const total = dividirRedondeado(subtotal - descuento + impuestos + envio, 100n) * 100n
+  return { subtotal, descuento, impuestos, envio, total }
 }
 
 export function calcularTotales(e: EntradaTotales): Totales {
