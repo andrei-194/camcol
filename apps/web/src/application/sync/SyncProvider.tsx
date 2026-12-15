@@ -26,10 +26,15 @@ export function SyncProvider({ db, api, children }: { db: CaminoDB; api: PullApi
   const [estado, setEstado] = useState<EstadoSync>({ fase: 'inactivo' })
   const listo = useRef<string | null>(null) // usuario cuyo caché ya se preparó
   const enCurso = useRef<Promise<void> | null>(null)
+  const repetir = useRef(false) // alguien pidió actualizar con un pull en curso
 
   const actualizar = useCallback(async () => {
     if (!usuarioId) return
-    if (enCurso.current) return enCurso.current
+    // El pull en curso pudo leer el servidor antes del cambio que motiva esta llamada: se hace otro al terminar.
+    if (enCurso.current) {
+      repetir.current = true
+      return enCurso.current
+    }
     const tarea = (async () => {
       setEstado({ fase: 'actualizando' })
       try {
@@ -37,9 +42,12 @@ export function SyncProvider({ db, api, children }: { db: CaminoDB; api: PullApi
           await prepararCacheParaUsuario(db, usuarioId)
           listo.current = usuarioId
         }
-        const r = await ejecutarPull(db, api)
-        if (r.ok) setEstado({ fase: 'ok', ultima: (await db.sync_meta.get('global'))?.last_sync ?? '' })
-        else setEstado({ fase: 'error', motivo: r.motivo })
+        do {
+          repetir.current = false
+          const r = await ejecutarPull(db, api)
+          if (r.ok) setEstado({ fase: 'ok', ultima: (await db.sync_meta.get('global'))?.last_sync ?? '' })
+          else setEstado({ fase: 'error', motivo: r.motivo })
+        } while (repetir.current)
       } catch {
         setEstado({ fase: 'error', motivo: 'datos' })
       } finally {

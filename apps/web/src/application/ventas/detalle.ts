@@ -138,7 +138,6 @@ export function accionesPedido(estado: string): AccionesPedido {
 
 /** Lo que el servidor rechazaría al finalizar y ya se ve aquí (`E_ENVIO`); stock y pago los decide él. */
 export function faltaParaFinalizar(v: VistaPedido): string | undefined {
-  if (!v.entregaTipo) return 'Elige el tipo de entrega en «Editar envío» antes de finalizar.'
   if (v.entregaTipo === 'transportadora' && v.envioCosto <= 0) return 'Con transportadora hay que indicar el costo del envío en «Editar envío» antes de finalizar.'
   return undefined
 }

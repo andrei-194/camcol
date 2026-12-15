@@ -134,9 +134,16 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
 
   /**
    * Envía la op solo con conexión; si se aplicó, suma el cambio a la fila que haya AHORA en Dexie y pide el pull.
-   * Contesta si quedó aplicada. `antes` encabeza los errores de una op que sigue a otra ya aplicada.
+   * Contesta si quedó aplicada. `trasCobro`: sigue a un cobro ya registrado, y sus errores lo dicen.
+   * `dejarAbierto`: el panel no se cierra porque falta otra op.
    */
-  async function enviar(op: Omit<OpNueva, 'soloEnLinea' | 'opId'>, alAplicar: (actual: Fila, resultado: Fila) => Fila, ok: string, origen: Panel = null, antes = ''): Promise<boolean> {
+  async function enviar(
+    op: Omit<OpNueva, 'soloEnLinea' | 'opId'>,
+    alAplicar: (actual: Fila, resultado: Fila) => Fila,
+    ok: string,
+    { origen = null, trasCobro = false, dejarAbierto = false }: { origen?: Panel; trasCobro?: boolean; dejarAbierto?: boolean } = {},
+  ): Promise<boolean> {
+    const antes = trasCobro ? COBRADO_SIN_FINALIZAR : ''
     const fallo = (textoError: string) => {
       setMensaje({ tono: 'error', texto: `${antes}${textoError}`, origen })
       return false
@@ -156,7 +163,9 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
       if (!cobro && !finaliza) return fallo(SIN_CONEXION)
       if (cobro) cobrosSinConfirmar(db).set(id, { datos: cobro, opId })
       void refrescar().catch(() => undefined)
-      return fallo(cobro ? COBRO_INCIERTO : FINALIZAR_INCIERTO)
+      // No se sabe si finalizó: no se puede afirmar que no.
+      setMensaje({ tono: 'error', texto: cobro ? COBRO_INCIERTO : `${trasCobro ? 'El cobro quedó registrado. ' : ''}${FINALIZAR_INCIERTO}`, origen })
+      return false
     }
     try {
       const r = await escritor.commit({ ...op, soloEnLinea: true, opId })
@@ -172,7 +181,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
       } catch {
         setMensaje({ tono: 'info', texto: `${ok} Para verlo al día, usa «Actualizar datos» en Ajustes.` })
       }
-      setPanel(null)
+      if (!dejarAbierto) setPanel(null)
       cargarHistorial()
       void refrescar().catch(() => undefined)
       return true
@@ -182,7 +191,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
         // El id del pago ya existe: el intento anterior sí entró, aunque su respuesta se perdió.
         if (cobro && err.codigo === 'E_DUPLICADO') {
           cerrarCobro('El intento anterior sí quedó registrado. Revisa los cobros antes de registrar otro.')
-          return false
+          return true // el pago entró: si venía de «Cobrar y finalizar», el servidor decide si ya alcanza
         }
         // PLAN §4.3: un reintento puede responder así aunque el cobro sí entró; se relee el pedido.
         if (cobro && (err.codigo === 'E_SOBREPAGO' || err.codigo === 'E_ESTADO')) {
@@ -193,9 +202,20 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
             return true
           }
         }
+        // PLAN §4.3: un reintento (o el otro socio) puede responder E_ESTADO con el pedido ya finalizado.
+        if (finaliza && err.codigo === 'E_ESTADO') {
+          await refrescar().catch(() => undefined)
+          if ((await db.pedidos_venta.get(id))?.['estado'] === 'finalizado') {
+            intento.current = null
+            setMensaje({ tono: 'info', texto: ok })
+            setPanel(null)
+            cargarHistorial()
+            return true
+          }
+        }
         fallo(mensajeErrorOp(err.codigo, err.message))
         // El pedido cambió en otro lado: se trae lo vigente para que los botones y el estado se pongan al día.
-        if (err.codigo === 'E_ESTADO' || err.codigo === 'E_REF' || err.codigo === 'E_SOBREPAGO') {
+        if (['E_ESTADO', 'E_REF', 'E_SOBREPAGO', 'E_PAGO', 'E_ENVIO'].includes(err.codigo)) {
           cargarHistorial()
           void refrescar().catch(() => undefined)
         }
@@ -217,13 +237,17 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
   }
   const yaLlego = (pagoId: string) => vista.cobros.some((c) => c.id === pagoId)
 
-  const finalizar = (ok: string, origen: Panel = null, antes = '') =>
-    enviar({ tipo: 'pedido_venta.cambiar_estado', datos: armarCambioEstado(id, 'finalizado') }, (actual, r) => pedidoTrasEstado(actual, r), ok, origen, antes)
-  const cobrar = (datos: DatosCobro, origen: Panel) =>
-    enviar({ tipo: 'pago.cobrar', datos }, (actual, r) => pedidoTrasCobro(actual, datos, r), COBRO_REGISTRADO, origen)
+  const finalizar = (ok: string, opciones: { origen?: Panel; trasCobro?: boolean } = {}) =>
+    enviar({ tipo: 'pedido_venta.cambiar_estado', datos: armarCambioEstado(id, 'finalizado') }, (actual, r) => pedidoTrasEstado(actual, r), ok, opciones)
+  const cobrar = (datos: DatosCobro, opciones: { origen: Panel; dejarAbierto?: boolean }) =>
+    enviar({ tipo: 'pago.cobrar', datos }, (actual, r) => pedidoTrasCobro(actual, datos, r), COBRO_REGISTRADO, opciones)
+  const finalizarTrasCobro = async () => {
+    await finalizar('Cobro registrado y pedido finalizado.', { trasCobro: true })
+    setPanel(null)
+  }
   /** RF-PAG-01, D-027: el cobro y, solo si entró, la finalización. */
   async function cobrarYFinalizar(datos: DatosCobro) {
-    if (await cobrar(datos, 'cobrarYFinalizar')) await finalizar('Cobro registrado y pedido finalizado.', null, COBRADO_SIN_FINALIZAR)
+    if (await cobrar(datos, { origen: 'cobrarYFinalizar', dejarAbierto: true })) await finalizarTrasCobro()
   }
 
   const cambiarEstado = (estado: 'confirmado' | 'cancelado' | 'devuelto', motivo = '', origen: Panel = null) =>
@@ -231,7 +255,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
       { tipo: 'pedido_venta.cambiar_estado', datos: armarCambioEstado(id, estado, motivo) },
       (actual, r) => pedidoTrasEstado(actual, r),
       estado === 'confirmado' ? 'Pedido confirmado.' : estado === 'cancelado' ? 'Pedido cancelado.' : 'Devolución registrada.',
-      origen,
+      { origen },
     )
 
   const abrir = (p: Exclude<Panel, null>) => {
@@ -240,7 +264,14 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
     setMensaje(null)
     setPanel((a) => (a === p ? null : p))
   }
-  const errorEnPanel = mensaje?.tono === 'error' && panel !== null && mensaje.origen === panel ? <Aviso tono="error">{mensaje.texto}</Aviso> : null
+  // Un pull puede cerrar el panel abierto (el pedido cambió de estado): entonces el error sale arriba.
+  const panelVisible =
+    panel === 'cobro' ? quePuede.cobrar
+    : panel === 'cobrarYFinalizar' || panel === 'finalizar' ? quePuede.finalizar
+    : panel === 'items' ? quePuede.editarItems
+    : panel === 'envio' ? quePuede.envio !== 'nada'
+    : panel !== null
+  const errorEnPanel = mensaje?.tono === 'error' && panelVisible && mensaje.origen === panel ? <Aviso tono="error">{mensaje.texto}</Aviso> : null
 
   return (
     <Pagina titulo="Pedido" volverA="/ventas">
@@ -324,7 +355,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
-          alEnviar={(datos) => void cobrar(datos, 'cobro')}
+          alEnviar={(datos) => void cobrar(datos, { origen: 'cobro' })}
         />
       )}
       {panel === 'cobrarYFinalizar' && quePuede.finalizar && (
@@ -333,7 +364,10 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           vista={vista}
           previo={cobrosSinConfirmar(db).get(id)?.datos}
           yaLlego={yaLlego}
-          alConfirmar={() => cerrarCobro(COBRO_REGISTRADO)}
+          alConfirmar={() => {
+            cerrarCobro(COBRO_REGISTRADO)
+            void finalizarTrasCobro()
+          }}
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
@@ -346,7 +380,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
-          alConfirmar={() => void finalizar('Pedido finalizado.', 'finalizar')}
+          alConfirmar={() => void finalizar('Pedido finalizado.', { origen: 'finalizar' })}
         />
       )}
       {panel === 'envio' && quePuede.envio !== 'nada' && (
@@ -356,7 +390,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
-          alEnviar={(datos) => void enviar({ tipo: 'pedido_venta.editar_envio', datos }, (actual, r) => pedidoTrasEnvio(actual, r), 'Envío guardado.', 'envio')}
+          alEnviar={(datos) => void enviar({ tipo: 'pedido_venta.editar_envio', datos }, (actual, r) => pedidoTrasEnvio(actual, r), 'Envío guardado.', { origen: 'envio' })}
         />
       )}
       {panel === 'items' && quePuede.editarItems && (
@@ -372,7 +406,7 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
               { tipo: 'pedido_venta.editar_items', datos: armarEdicionItems(id, lineas) },
               (actual, r) => pedidoTrasItems(actual, lineas, r),
               'Ítems guardados. El servidor recalculó los precios y el total.',
-              'items',
+              { origen: 'items' },
             )
           }
         />
