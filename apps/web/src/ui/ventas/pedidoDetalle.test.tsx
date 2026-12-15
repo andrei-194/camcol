@@ -1,6 +1,6 @@
 // Pantalla «Detalle del pedido» (T-M4-05a, CAM-58, D-026). RF-VEN-05/07/10, RN-VEN-01/02/04, RN-PAG-06, RNF-UX-03, [E11], D-009.
 // Todo cambio es una op de T-M1-20 y solo con conexión. Datos ficticios.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
@@ -447,13 +447,100 @@ describe('[RF-PAG-01][RF-PAG-05] registrar cobro (T-M4-06)', () => {
     montar()
     fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
     fireEvent.click(boton('Guardar cobro'))
-    await screen.findByText(/requiere conexión|no se pudo/i)
+    await screen.findByText(/no sabemos si el cobro quedó registrado/i)
     fireEvent.click(boton('Guardar cobro'))
     expect(await screen.findByText('Cobro registrado.')).toBeInTheDocument()
     const [a, b] = enviadas()
     expect(b?.op_id).toBe(a?.op_id)
     expect((b?.datos as { id: string }).id).toBe((a?.datos as { id: string }).id)
     expect(srv.aplicadas.size).toBe(1)
+  })
+
+  /** El servidor aplica el cobro pero la respuesta se pierde. */
+  const perderCobro = async () => {
+    await db.pedidos_venta.put(conCobro())
+    srv.manejadores['pago.cobrar'] = (op) => ({ status: 'ok', resultado: { pago_id: (op.datos as { id: string }).id, saldo: 18000 } })
+    srv.perderRespuesta = true
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
+    escribir(/Valor del cobro/, '5000')
+    fireEvent.click(boton('Guardar cobro'))
+    await screen.findByText(/no sabemos si el cobro quedó registrado/i)
+  }
+  const idPago = (n: number) => (enviadas()[n]?.datos as { id: string }).id
+  const llegaPorPull = () =>
+    db.pedidos_venta.put(conCobro({ pagos: [...(conCobro().pagos as unknown[]), { id: idPago(0), direccion: 'cobro', valor: 5000, medio: 'efectivo', fecha: '2026-12-04T10:00:00Z' }] }))
+
+  it('[egm-lite 2][RN-PAG-02] respuesta perdida: avisa que no se sabe y pide un pull', async () => {
+    await perderCobro()
+    expect(refrescar).toHaveBeenCalled()
+  })
+
+  it('[egm-lite 2] cerrar y reabrir el panel conserva el intento: mismo pago y mismo op_id', async () => {
+    await perderCobro()
+    fireEvent.click(boton('Cerrar'))
+    fireEvent.click(boton('Registrar cobro'))
+    expect(screen.getByLabelText(/Valor del cobro/)).toHaveValue('5.000')
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText('Cobro registrado.')).toBeInTheDocument()
+    expect(enviadas()[1]!.op_id).toBe(enviadas()[0]!.op_id)
+    expect(idPago(1)).toBe(idPago(0))
+    expect(srv.aplicadas.size).toBe(1)
+  })
+
+  it('[egm-lite 2] salir de la pantalla y volver conserva el intento', async () => {
+    await perderCobro()
+    cleanup()
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro' }))
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText('Cobro registrado.')).toBeInTheDocument()
+    expect(idPago(1)).toBe(idPago(0))
+    expect(srv.aplicadas.size).toBe(1)
+  })
+
+  it('[egm-lite 3] cambiar un campo al reintentar: E_DUPLICADO se explica en español, cierra el panel y pide un pull', async () => {
+    await perderCobro()
+    srv.manejadores['pago.cobrar'] = () => ({ status: 'error', error: { codigo: 'E_DUPLICADO', mensaje: 'duplicate key value violates unique constraint "pagos_pkey"' } })
+    refrescar.mockClear()
+    escribir(/Referencia/, 'X-1')
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText(/el intento anterior sí quedó registrado/i)).toBeInTheDocument()
+    expect(screen.queryByText(/duplicate key/i)).toBeNull()
+    expect(screen.queryByRole('form', { name: 'Cobro' })).toBeNull()
+    expect(idPago(1)).toBe(idPago(0))
+    expect(refrescar).toHaveBeenCalled()
+  })
+
+  it('[egm-lite 4] si el pull ya trajo el pago con ese id, guardar lo da por registrado sin reenviar', async () => {
+    await perderCobro()
+    await llegaPorPull()
+    await within(screen.getByLabelText('Saldo por cobrar')).findByText(/18\.000/)
+    escribir(/Valor del cobro/, '23000')      // más que el saldo nuevo: no debe frenar en la validación local
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText('Cobro registrado.')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Cobro' })).toBeNull()
+    expect(enviadas()).toHaveLength(1)
+  })
+
+  it('[egm-lite 4] reabrir cuando el pago ya llegó avisa que quedó registrado y no abre el formulario', async () => {
+    await perderCobro()
+    fireEvent.click(boton('Cerrar'))
+    await llegaPorPull()
+    await within(screen.getByLabelText('Saldo por cobrar')).findByText(/18\.000/)
+    fireEvent.click(boton('Registrar cobro'))
+    expect(await screen.findByText('Cobro registrado.')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Cobro' })).toBeNull()
+  })
+
+  it.each(['E_SOBREPAGO', 'E_ESTADO'])('[egm-lite 4] %s en el reintento: si el pull trae el pago, es éxito', async (codigo) => {
+    await perderCobro()
+    srv.manejadores['pago.cobrar'] = () => ({ status: 'error', error: { codigo, mensaje: `${codigo}: x` } })
+    refrescar.mockImplementation(async () => void (await llegaPorPull()))
+    escribir(/Referencia/, 'X-1')
+    fireEvent.click(boton('Guardar cobro'))
+    expect(await screen.findByText('Cobro registrado.')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Cobro' })).toBeNull()
   })
 
   it('sin saldo no ofrece «Registrar cobro»', async () => {

@@ -253,4 +253,11 @@ describe('cobro [RF-PAG-01][RF-PAG-05][RN-PAG-02] (T-M4-06)', () => {
     expect(vista.cobros.map((c) => c.id)).toEqual(['g1', 'g2', 'g9'])
     expect(vista.saldo).toBe(0)
   })
+  it('[egm-lite 5] pedidoTrasCobro no duplica un pago que el pull ya trajo', () => {
+    const d = armarCobro('p1', { valor: '25.000', medio: 'nequi', fecha: hoy, referencia: '' }, 'g9')
+    const fila = pedidoTrasCobro(pedidoTrasCobro(pedido({ estado: 'confirmado' }), d, { pago_id: 'g9' }), d, { pago_id: 'g9' })
+    const vista = construirVistaPedido(fila)
+    expect(vista.cobros.map((c) => c.id)).toEqual(['g1', 'g2', 'g9'])
+    expect(vista.saldo).toBe(0)
+  })
 })
