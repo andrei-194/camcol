@@ -206,7 +206,7 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RN-VEN-03** `finalizado_en` se fija en el servidor al finalizar; los reportes agrupan por ese día (zona Bogotá).
 - **RN-VEN-04** Entrega propia (`propia`/`recoge`): `envio_cobrado` y `envio_costo` normalmente 0.
 - **RN-VEN-05** Un PV solo se finaliza con el **pago confirmado**: saldo = 0 (cobrado neto = total; con RN-PAG-02 nunca es mayor). Los socios no venden a crédito (D-005).
-- **RN-VEN-06** El `total` de un PV es `subtotal − descuento_valor + impuestos + envio_cobrado` **redondeado al peso más cercano** (la mitad sube), para que se pueda cobrar completo con valores enteros (D-029). `subtotal` e `impuestos` conservan centavos. Vale al crear, editar ítems y editar el envío; un PV `finalizado` o `devuelto` no se reescribe (RN-VEN-03).
+- **RN-VEN-06** El `total` de un PV es `subtotal − descuento_valor + impuestos + envio_cobrado` **redondeado al peso más cercano** (la mitad sube), para que se pueda cobrar completo con valores enteros (D-029). `subtotal` e `impuestos` conservan centavos. Vale al crear, editar ítems y editar el envío; un PV `finalizado`, `devuelto` o `cancelado` conserva su total (RN-VEN-03).
 
 **Compras**
 - **RN-COM-01** No se recibe más de lo pedido (sobre-recepción prohibida). Recepción parcial cambia la OC a `recibida_parcial`; completa → `recibida`.

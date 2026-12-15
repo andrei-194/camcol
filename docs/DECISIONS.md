@@ -588,5 +588,5 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 ## D-029 · El total del pedido de venta va en pesos enteros (T-M1-22, CAM-117) — 2026-12-14
 
 - **Decisión (aprobada por el socio):** `total` se redondea al peso más cercano (RN-VEN-06, contrato en PLAN §4.3).
-- **Valores por defecto (sin decisión de negocio):** la mitad sube (`round` de Postgres); `subtotal` e `impuestos` conservan centavos; un pedido `finalizado` o `devuelto` no se corrige; las compras no cambian.
+- **Valores por defecto (sin decisión de negocio):** la mitad sube (`round` de Postgres); `subtotal` e `impuestos` conservan centavos; un pedido `finalizado`, `devuelto` o `cancelado` no se corrige ni se vuelve a calcular; las compras no cambian.
 - **Alternativas descartadas:** (a) redondear cada línea o el precio con descuento: cambia precios pactados, subtotal y utilidad; (b) aceptar cobros con centavos: no se pueden pagar en efectivo ni con las apps; (c) finalizar con saldo < 1 peso: debilita RN-VEN-05 y deja saldos fantasma.
