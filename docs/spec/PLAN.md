@@ -116,6 +116,7 @@ Todas solo hacia adelante. Los nombres de los CHECK de 0001 son anónimos.
 | `0018_ops_orden_compra` | Ops `orden_compra.recibir`, `orden_compra.pagar` y `orden_compra.cancelar` (T-M1-19, CAM-112) | Hecha |
 | `0019_ops_pedido_venta` | Ops `pedido_venta.cambiar_estado`, `pedido_venta.editar_items` y `pedido_venta.editar_envio` (T-M1-20, CAM-115) | Hecha |
 | `0020_op_pago_cobrar` | Op `pago.cobrar` (T-M1-21, CAM-116, D-027) | Hecha |
+| `0021_total_al_peso` | El total del pedido de venta se redondea al peso (T-M1-22, CAM-117, D-029) | Pendiente |
 
 Endurecimiento vigente (0004 y 0014): `set search_path` fijo en todas las funciones (`detectar_duplicados_tercero` usa `public, extensions` porque `pg_trgm` vive en `extensions`); ninguna función ejecutable por `anon`, sin excepciones; `REVOKE` de tablas a `anon`.
 
@@ -178,7 +179,7 @@ Reglas comunes a las tres, con el mismo patrón de 0018:
 - **Bloqueo.** Cada función empieza con `select … from pedidos_venta where id = … and deleted_at is null for update`; lo que lee después (ítems, pagos, stock) lo lee ya bloqueado.
 - **Orden de las validaciones.** `pedido_id` ausente o que no es uuid (`DATOS_INVALIDOS`) → el pedido existe y no está borrado (`E_REF`) → las reglas propias de la op, en el orden de su ficha. Los triggers (`trg_pv_estado`, `trg_pv_validar`, `pv_candado`, `pv_totales`, `trg_pvi_guard`) siguen activos como **red de seguridad**; la op valida antes porque sus mensajes no llevan un código válido para `aplicar_ops` y saldrían como `ERROR_INTERNO`.
 - **Idempotencia** por `op_id` (`aplicar_ops`); el reintento devuelve `ya_aplicada` con el resultado guardado en `sync_ops`. `pedidos_venta.op_id` queda nulo, como en 0008-0010. **Límite conocido:** un reintento concurrente de `cambiar_estado` con el mismo `op_id` espera el bloqueo y puede dar `E_ESTADO` en vez de `ya_aplicada`; la PWA lo trata como éxito si el pedido ya está en el estado pedido.
-- **Totales, reserva y stock.** Los calculan los triggers de 0001 (`pvi_recalc`, `pv_totales`; `v_stock.comprometido` sale de los ítems de los pedidos `confirmado`, así que editar ítems de un `confirmado` ajusta la reserva sin intervención de la op). Si el cliente manda `subtotal`, `impuestos` o `total`, se ignoran. El subtotal es `Σ round(cantidad·precio_unitario, 2)` y `total = subtotal − descuento_valor + impuestos + envio_cobrado`.
+- **Totales, reserva y stock.** Los calculan los triggers de 0001 (`pvi_recalc`, `pv_totales`; `v_stock.comprometido` sale de los ítems de los pedidos `confirmado`, así que editar ítems de un `confirmado` ajusta la reserva sin intervención de la op). Si el cliente manda `subtotal`, `impuestos` o `total`, se ignoran. El subtotal es `Σ round(cantidad·precio_unitario, 2)` y `total = round(subtotal − descuento_valor + impuestos + envio_cobrado)` al peso (desde 0021, RN-VEN-06).
 - **Códigos.** `E_ENVIO` y `E_TOTAL` se añaden a los del núcleo de §4.3 (junto a `E_ESTADO`, `E_STOCK`, `E_PAGO`, `E_REF`). `E_REF` cubre pedido, artículo e ítem inexistentes o ajenos.
 
 `pedido_venta.cambiar_estado` (requiere conexión)
@@ -352,6 +353,19 @@ Salida: `{pago_id, pedido_id, valor, cobrado_neto, saldo}`, donde `cobrado_neto`
 - Modificar `tests/integration/ops_extremo_a_extremo.test.mjs`: el cobro por `POST /pagos` (el primero) pasa a `pago.cobrar` por `aplicar_ops`; el rechazo de sobrepago por PostgREST se queda. `entorno.mjs` (`pedidoListo`) no cambia.
 - Modificar `apps/web/src/infra/sync/tiposOp.ts`: entrada `pago.cobrar` con `admiteOffline: false`, esquema Zod (`pedido_id` texto, `valor` entero positivo, `medio` en la lista; `id`, `fecha`, `referencia` y `pagado_por` opcionales) y el comentario de cabecera. Modificar `apps/web/src/ui/pendientes/resumen.ts`: «Cobro · {valor}» con `formatCOP` (por consistencia con 0019; una op solo online no entra en la outbox). Prueba en `apps/web/src/infra/sync/tiposOpPosteriores.test.ts`. `pago.reembolsar` sigue fuera de `TIPOS_OP`: lo añade T-M4-08.
 - Actualizar la fila 0020 de §4.2 a «Hecha» y `TASKS.md`. No cambian `sync_pull` ni las vistas.
+
+**Total del pedido al peso (T-M1-22, CAM-117, `0021_total_al_peso.sql`; RN-VEN-06, D-029).** Los cobros son en pesos enteros y `total` podía quedar con centavos (14.999 con 5 % → 14.249,05), así que el pedido no se podía pagar completo ni finalizar. La migración:
+
+1. Reemplaza `trg_pv_totales` (versión de 0017, con la regla `E_TOTAL` sin cambios): `new.total := round(subtotal − descuento_valor + impuestos + envio_cobrado)` (`round(numeric)`: la mitad se aleja de cero). Excepción: en un `update` de un pedido que **ya estaba** `finalizado` o `devuelto`, `new.total := old.total`. Sin esto, cambiar la guía de un pedido cerrado con centavos le reescribiría el total (`pv_candado` se dispara antes que `pv_totales` y no lo vería).
+2. Reemplaza `op_pedido_venta_editar_items` y `op_pedido_venta_editar_envio` (0019) para que la validación previa de `E_TOTAL` compare el total **redondeado**, igual que el trigger. Es el único cambio en las dos funciones.
+3. Corrige los pedidos existentes que no estén `finalizado` ni `devuelto` y tengan centavos (`update … set total = round(total)`; el trigger recalcula lo mismo). Con cobros enteros nunca dispara `E_TOTAL`: un entero ≤ `x` es ≤ `round(x)`. Los cerrados se dejan como están y los documentos ya emitidos no cambian (regla 8).
+
+No cambian `subtotal`, `impuestos`, `v_ventas_pedido` (ventas netas y utilidad salen de los componentes), el contrato de ninguna op, `sync_pull` ni las compras. El desglose puede diferir del total en menos de un peso.
+
+**Cliente y pruebas (T-M1-22).**
+- Crear `tests/db/total_al_peso.test.mjs` (`[RN-VEN-06]`): 14.249,05 → 14.249 y ,50 → 14.250, con `subtotal` e `impuestos` intactos; `pago.cobrar` por el total deja `saldo = 0` y permite finalizar; `editar_items` y `editar_envio` devuelven el total redondeado y no dan `E_TOTAL` cuando solo el valor sin redondear queda bajo lo cobrado; un pedido `finalizado` con centavos conserva el total al cambiar la guía y al devolverlo; la corrección de datos existentes (pedido creado antes de aplicar 0021).
+- `apps/web/src/domain/totals/totales.ts`: `total` redondeado al peso (BigInt, con `dividirRedondeado`); ajustar `totals.test.ts`; añadir `0021` a `paridad.test.ts` (y `0003` y `0019`, que ya deben estar cargadas para que la migración reemplace las ops), con un caso fijo de ,50.
+- Actualizar la fila 0021 de §4.2 y `TASKS.md`. La pantalla no cambia: la vista previa de «Nuevo pedido» sale de `calcularTotales`.
 
 `pago.reembolsar` · **Implementada en `0017_reembolsos.sql` (T-M1-18, spec T-M1-17, CAM-97).** Solo con conexión (D-009): la PWA no lo encola. Devuelve al cliente dinero ya cobrado de un PV `cancelado` o `devuelto` (SPEC RF-PAG-04..06, RN-PAG-02..07). Lo que sigue es el contrato que 0017 cumple.
 ```json

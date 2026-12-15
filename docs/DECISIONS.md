@@ -584,3 +584,9 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Reintento (ajustado tras `egm-lite`):** si se pierde la respuesta, el intento (id del pago, datos y `op_id`) se conserva por pedido aunque se cierre el panel o se salga de la pantalla; con los datos iguales se reutiliza el `op_id` (`ya_aplicada`) y, si cambian, el mismo id de pago hace que el servidor conteste `E_DUPLICADO`, que se muestra como «el intento anterior sí quedó registrado». Si el pago ya llegó por pull, se da por registrado. **Límite:** el intento vive en memoria; al recargar la app se pierde, y la protección es el saldo que trae el pull.
 - **Total con centavos (hallazgo P0 de `egm-lite`, anterior a esta tarea):** `total` no se redondea (0001), así que un pedido con centavos no se puede pagar completo. El socio aprobó (2026-12-14) **redondear el total del pedido al peso más cercano**; se hace en T-M1-22 (CAM-117) con migración, paridad TS y `egm-review`, **antes de T-M4-05b**. CAM-59 se integra sin ese arreglo.
 - **Fuera de alcance:** «Registrar cobro y finalizar» (T-M4-05b, CAM-114). La vista «Esperando pago» ya existe (T-M4-04).
+
+## D-029 · El total del pedido de venta va en pesos enteros (T-M1-22, CAM-117) — 2026-12-14
+
+- **Decisión (aprobada por el socio):** `total` se redondea al peso más cercano (RN-VEN-06, contrato en PLAN §4.3).
+- **Valores por defecto (sin decisión de negocio):** la mitad sube (`round` de Postgres); `subtotal` e `impuestos` conservan centavos; un pedido `finalizado` o `devuelto` no se corrige; las compras no cambian.
+- **Alternativas descartadas:** (a) redondear cada línea o el precio con descuento: cambia precios pactados, subtotal y utilidad; (b) aceptar cobros con centavos: no se pueden pagar en efectivo ni con las apps; (c) finalizar con saldo < 1 peso: debilita RN-VEN-05 y deja saldos fantasma.
