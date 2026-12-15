@@ -651,3 +651,99 @@ describe('[RF-PAG-01][RF-VEN-05] registrar cobro y finalizar (T-M4-05b)', () => 
     expect(b?.op_id).toBe(a?.op_id)
   })
 })
+
+describe('[egm-lite] cobrar y finalizar: hallazgos de CAM-114', () => {
+  const abono = { id: 'g1', direccion: 'cobro', valor: 10000, medio: 'nequi', fecha: '2026-12-03T10:00:00Z' }
+  const conAbono = (extra: Record<string, unknown> = {}) => pedido({ estado: 'confirmado', pagos: [abono], ...extra })
+  const pagado = () => conAbono({ pagos: [{ ...abono, valor: 33000 }] })
+  const tipos = () => enviadas().map((o) => o.tipo)
+  const rechaza = (codigo: string) => () => ({ status: 'error' as const, error: { codigo, mensaje: `${codigo}: x` } })
+
+  beforeEach(() => {
+    srv.manejadores['pago.cobrar'] = (op) => ({ status: 'ok', resultado: { pago_id: (op.datos as { id: string }).id, saldo: 0 } })
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', estado: 'finalizado', total: 33000 } })
+  })
+
+  const abrirCobrar = async () => {
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro y finalizar' }))
+  }
+  const abrirFinalizar = async () => {
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar pedido' }))
+    fireEvent.click(boton('Confirmar finalización'))
+  }
+
+  it('[1] cobro sin respuesta que ya llegó por el pull: reintentar también finaliza', async () => {
+    await db.pedidos_venta.put(conAbono())
+    srv.perderRespuesta = true
+    await abrirCobrar()
+    fireEvent.click(boton('Cobrar y finalizar'))
+    await screen.findByText(/no sabemos si el cobro quedó registrado/i)
+    const id = (enviadas()[0]?.datos as { id: string }).id
+    await db.pedidos_venta.put(conAbono({ pagos: [abono, { ...abono, id, valor: 23000 }] }))
+    await screen.findByRole('button', { name: 'Finalizar pedido' })
+    fireEvent.click(boton('Cobrar y finalizar'))
+    expect(await screen.findByText('Cobro registrado y pedido finalizado.')).toBeInTheDocument()
+    expect(tipos()).toEqual(['pago.cobrar', 'pedido_venta.cambiar_estado'])
+    expect(await estadoLocal()).toBe('finalizado')
+  })
+
+  it('[3] E_ESTADO al finalizar un pedido que ya quedó finalizado es éxito', async () => {
+    await db.pedidos_venta.put(pagado())
+    srv.manejadores['pedido_venta.cambiar_estado'] = rechaza('E_ESTADO')
+    refrescar.mockImplementation(async () => void (await db.pedidos_venta.put({ ...pagado(), estado: 'finalizado' })))
+    await abrirFinalizar()
+    expect(await screen.findByText('Pedido finalizado.')).toBeInTheDocument()
+    expect(screen.queryByText(/ya cambió de estado/i)).toBeNull()
+  })
+
+  it('[4] respuesta perdida al finalizar tras el cobro: no afirma que no se finalizó', async () => {
+    await db.pedidos_venta.put(conAbono())
+    srv.manejadores['pago.cobrar'] = (op) => {
+      srv.perderRespuesta = false
+      return { status: 'ok', resultado: { pago_id: (op.datos as { id: string }).id, saldo: 0 } }
+    }
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => {
+      srv.perderRespuesta = true
+      return { status: 'ok', resultado: { pedido_id: 'p1', estado: 'finalizado' } }
+    }
+    await abrirCobrar()
+    fireEvent.click(boton('Cobrar y finalizar'))
+    expect(await screen.findByText(/^El cobro quedó registrado\. Se perdió la conexión y no sabemos si el pedido quedó finalizado/)).toBeInTheDocument()
+    expect(screen.queryByText(/no se finalizó/i)).toBeNull()
+  })
+
+  it.each(['E_PAGO', 'E_ENVIO'])('[5] %s al finalizar pide un pull', async (codigo) => {
+    await db.pedidos_venta.put(pagado())
+    srv.manejadores['pedido_venta.cambiar_estado'] = rechaza(codigo)
+    await abrirFinalizar()
+    await waitFor(() => expect(refrescar).toHaveBeenCalled())
+  })
+
+  it('[6] si el pull cierra el panel, el error sigue visible', async () => {
+    await db.pedidos_venta.put(pagado())
+    srv.manejadores['pedido_venta.cambiar_estado'] = rechaza('E_ESTADO')
+    refrescar.mockImplementation(async () => void (await db.pedidos_venta.put({ ...pagado(), estado: 'cancelado' })))
+    await abrirFinalizar()
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Finalizar' })).toBeNull())
+    expect(screen.getByText(/ya cambió de estado/i)).toBeInTheDocument()
+  })
+
+  it('[7] mientras finaliza, el panel sigue abierto con «Guardando…»', async () => {
+    await db.pedidos_venta.put(conAbono())
+    let soltar: () => void = () => {}
+    const original = srv.aplicar.bind(srv)
+    vi.spyOn(srv, 'aplicar').mockImplementation(async (ops, signal) => {
+      if (ops[0]?.tipo === 'pedido_venta.cambiar_estado') await new Promise<void>((r) => (soltar = r))
+      return original(ops, signal)
+    })
+    await abrirCobrar()
+    fireEvent.click(boton('Cobrar y finalizar'))
+    await waitFor(async () => expect((await db.pedidos_venta.get('p1'))?.['pagos']).toHaveLength(2))
+    expect(await screen.findByRole('button', { name: 'Guardando…' })).toBeDisabled()
+    soltar()
+    expect(await screen.findByText('Cobro registrado y pedido finalizado.')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Cobro' })).toBeNull()
+  })
+})

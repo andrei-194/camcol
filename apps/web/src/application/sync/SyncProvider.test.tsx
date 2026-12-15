@@ -63,6 +63,24 @@ describe('[RF-SYN-08] refresco en la app', () => {
     await waitFor(() => expect(pull).toHaveBeenCalledTimes(2))
   })
 
+  it('[egm-lite] si se pide actualizar con un pull en curso, al terminar hace otro: el primero pudo leer antes del cambio', async () => {
+    let soltar: () => void = () => {}
+    const pull = vi.fn(async () => vacia)
+    pull.mockImplementationOnce(() => new Promise<RespuestaSyncPull>((r) => (soltar = () => r(vacia))))
+    montar({ pull })
+    await waitFor(() => expect(pull).toHaveBeenCalledTimes(1))
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(pull).toHaveBeenCalledTimes(1)
+    await act(async () => soltar())
+    await waitFor(() => expect(pull).toHaveBeenCalledTimes(2))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(pull).toHaveBeenCalledTimes(2)
+  })
+
   it('sin red avisa y no cierra la sesión', async () => {
     const pull = vi.fn(async () => {
       throw new ErrorPull('red', 'sin conexión')

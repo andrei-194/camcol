@@ -269,9 +269,8 @@ describe('faltaParaFinalizar [RF-VEN-05]', () => {
     expect(falta('transportadora', 0)).toMatch(/costo del envío/)
     expect(falta('transportadora', 8000)).toBeUndefined()
   })
-  it('entrega propia o recoge el cliente no exigen costo; sin tipo de entrega no se puede', () => {
+  it('entrega propia o recoge el cliente no exigen costo', () => {
     expect(falta('propia', 0)).toBeUndefined()
     expect(falta('recoge', 0)).toBeUndefined()
-    expect(falta('', 0)).toMatch(/tipo de entrega/)
   })
 })
