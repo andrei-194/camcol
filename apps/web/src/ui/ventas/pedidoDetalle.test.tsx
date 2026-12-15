@@ -110,11 +110,11 @@ describe('[RF-VEN-07] contenido del detalle', () => {
 
 describe('[RF-VEN-05][RF-VEN-10] acciones por estado', () => {
   it.each([
-    ['recibido', ['Confirmar pedido', 'Registrar cobro', 'Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Registrar devolución']],
-    ['confirmado', ['Registrar cobro', 'Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Confirmar pedido', 'Registrar devolución']],
-    ['finalizado', ['Completar guía', 'Registrar devolución'], ['Confirmar pedido', 'Cancelar pedido', 'Editar ítems', 'Registrar cobro']],
-    ['cancelado', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía', 'Registrar cobro']],
-    ['devuelto', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía', 'Registrar cobro']],
+    ['recibido', ['Confirmar pedido', 'Registrar cobro', 'Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Registrar devolución', 'Registrar cobro y finalizar', 'Finalizar pedido']],
+    ['confirmado', ['Registrar cobro y finalizar', 'Registrar cobro', 'Editar ítems', 'Editar envío', 'Cancelar pedido'], ['Confirmar pedido', 'Registrar devolución', 'Finalizar pedido']],
+    ['finalizado', ['Completar guía', 'Registrar devolución'], ['Confirmar pedido', 'Cancelar pedido', 'Editar ítems', 'Registrar cobro', 'Registrar cobro y finalizar', 'Finalizar pedido']],
+    ['cancelado', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía', 'Registrar cobro', 'Registrar cobro y finalizar', 'Finalizar pedido']],
+    ['devuelto', [], ['Confirmar pedido', 'Cancelar pedido', 'Registrar devolución', 'Editar ítems', 'Editar envío', 'Completar guía', 'Registrar cobro', 'Registrar cobro y finalizar', 'Finalizar pedido']],
   ])('%s', async (estado, hay, noHay) => {
     await db.pedidos_venta.put(pedido({ estado }))
     montar()
@@ -548,5 +548,106 @@ describe('[RF-PAG-01][RF-PAG-05] registrar cobro (T-M4-06)', () => {
     montar()
     await screen.findByText('Cafetería La Plaza')
     expect(screen.queryByRole('button', { name: 'Registrar cobro' })).toBeNull()
+  })
+})
+
+describe('[RF-PAG-01][RF-VEN-05] registrar cobro y finalizar (T-M4-05b)', () => {
+  const abono = { id: 'g1', direccion: 'cobro', valor: 10000, medio: 'nequi', fecha: '2026-12-03T10:00:00Z' }
+  const conAbono = (extra: Record<string, unknown> = {}) => pedido({ estado: 'confirmado', pagos: [abono], ...extra })
+  const pagado = (extra: Record<string, unknown> = {}) => conAbono({ pagos: [{ ...abono, valor: 33000 }], ...extra })
+  const tipos = () => enviadas().map((o) => o.tipo)
+  const cobrosLocales = async () => ((await db.pedidos_venta.get('p1'))?.['pagos'] as unknown[]).length
+
+  beforeEach(() => {
+    srv.manejadores['pago.cobrar'] = (op) => ({ status: 'ok', resultado: { pago_id: (op.datos as { id: string }).id, saldo: 0 } })
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'ok', resultado: { pedido_id: 'p1', estado: 'finalizado', total: 33000 } })
+  })
+
+  const cobrarYFinalizar = async () => {
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro y finalizar' }))
+    fireEvent.click(boton('Cobrar y finalizar'))
+  }
+
+  it('envía el cobro del saldo y luego la finalización, en ese orden', async () => {
+    await db.pedidos_venta.put(conAbono())
+    await cobrarYFinalizar()
+    expect(await screen.findByText('Cobro registrado y pedido finalizado.')).toBeInTheDocument()
+    expect(tipos()).toEqual(['pago.cobrar', 'pedido_venta.cambiar_estado'])
+    expect(enviadas()[0]).toMatchObject({ datos: { pedido_id: 'p1', valor: 23000 } })
+    expect(enviadas()[1]).toMatchObject({ datos: { pedido_id: 'p1', estado: 'finalizado' } })
+    expect(await estadoLocal()).toBe('finalizado')
+    expect(await cobrosLocales()).toBe(2)
+  })
+
+  it('[RN-VEN-05] para finalizar hay que cobrar el saldo completo: un valor menor no se envía', async () => {
+    await db.pedidos_venta.put(conAbono())
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro y finalizar' }))
+    escribir(/Valor del cobro/, '5000')
+    fireEvent.click(boton('Cobrar y finalizar'))
+    expect(await screen.findByText(/cobrar el saldo completo/i)).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+  })
+
+  it('[E5] sin stock: el cobro queda, el pedido sigue confirmado y queda «Finalizar pedido»', async () => {
+    srv.manejadores['pedido_venta.cambiar_estado'] = () => ({ status: 'error', error: { codigo: 'E_STOCK', mensaje: 'E_STOCK: x' } })
+    await db.pedidos_venta.put(conAbono())
+    await cobrarYFinalizar()
+    expect(await screen.findByText(/El cobro quedó registrado, pero el pedido no se finalizó\. No hay stock/)).toBeInTheDocument()
+    expect(await estadoLocal()).toBe('confirmado')
+    expect(await cobrosLocales()).toBe(2)
+    expect(screen.getByRole('button', { name: 'Finalizar pedido' })).toBeInTheDocument()
+  })
+
+  it('[RN-PAG-02] si el cobro se rechaza, no se intenta finalizar', async () => {
+    srv.manejadores['pago.cobrar'] = () => ({ status: 'error', error: { codigo: 'E_SOBREPAGO', mensaje: 'E_SOBREPAGO: x' } })
+    await db.pedidos_venta.put(conAbono())
+    await cobrarYFinalizar()
+    expect(await screen.findByText(/otro socio ya cobró/i)).toBeInTheDocument()
+    expect(tipos()).toEqual(['pago.cobrar'])
+  })
+
+  it('[E4][RNF-UX-03] pagado: «Finalizar pedido» pide confirmación y finaliza', async () => {
+    await db.pedidos_venta.put(pagado())
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar pedido' }))
+    expect(screen.queryByRole('button', { name: 'Registrar cobro y finalizar' })).toBeNull()
+    expect(screen.getByText(/descuenta el inventario/i)).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+    fireEvent.click(boton('Confirmar finalización'))
+    expect(await screen.findByText('Pedido finalizado.')).toBeInTheDocument()
+    expect(tipos()).toEqual(['pedido_venta.cambiar_estado'])
+    expect(await estadoLocal()).toBe('finalizado')
+  })
+
+  it('[RF-VEN-05] transportadora sin costo de envío: lo explica y no deja enviar nada', async () => {
+    await db.pedidos_venta.put(conAbono({ envio_costo: 0 }))
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar cobro y finalizar' }))
+    expect(screen.getByText(/indicar el costo del envío/i)).toBeInTheDocument()
+    expect(boton('Cobrar y finalizar')).toBeDisabled()
+    expect(enviadas()).toHaveLength(0)
+  })
+
+  it('[D-009] sin conexión no envía ni el cobro ni la finalización', async () => {
+    await db.pedidos_venta.put(conAbono())
+    sinRed()
+    await cobrarYFinalizar()
+    expect(await screen.findByText(/requiere conexión/i)).toBeInTheDocument()
+    expect(enviadas()).toHaveLength(0)
+  })
+
+  it('respuesta perdida al finalizar: avisa que no se sabe y el reintento usa el mismo op_id', async () => {
+    await db.pedidos_venta.put(pagado())
+    srv.perderRespuesta = true
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar pedido' }))
+    fireEvent.click(boton('Confirmar finalización'))
+    expect(await screen.findByText(/no sabemos si el pedido quedó finalizado/i)).toBeInTheDocument()
+    fireEvent.click(boton('Confirmar finalización'))
+    expect(await screen.findByText('Pedido finalizado.')).toBeInTheDocument()
+    const [a, b] = enviadas()
+    expect(b?.op_id).toBe(a?.op_id)
   })
 })

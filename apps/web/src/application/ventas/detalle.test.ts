@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { Fila } from '../../infra/db/db'
 import {
   accionesPedido,
+  faltaParaFinalizar,
   armarCambioEstado,
   armarCobro,
   armarEdicionEnvio,
@@ -75,17 +76,17 @@ describe('construirVistaPedido', () => {
 
 describe('accionesPedido [RF-VEN-05][RF-VEN-10]', () => {
   it('recibido: confirmar, cancelar, editar ítems y todo el envío', () => {
-    expect(accionesPedido('recibido')).toEqual({ confirmar: true, cancelar: true, devolver: false, editarItems: true, envio: 'todo', cobrar: true })
+    expect(accionesPedido('recibido')).toEqual({ confirmar: true, cancelar: true, devolver: false, editarItems: true, envio: 'todo', cobrar: true, finalizar: false })
   })
-  it('confirmado: cancelar, editar ítems y todo el envío (finalizar es de T-M4-05b)', () => {
-    expect(accionesPedido('confirmado')).toEqual({ confirmar: false, cancelar: true, devolver: false, editarItems: true, envio: 'todo', cobrar: true })
+  it('confirmado: cancelar, editar ítems y todo el envío y finalizar [RN-VEN-05]', () => {
+    expect(accionesPedido('confirmado')).toEqual({ confirmar: false, cancelar: true, devolver: false, editarItems: true, envio: 'todo', cobrar: true, finalizar: true })
   })
   it('finalizado: devolver y solo transportadora y guía', () => {
-    expect(accionesPedido('finalizado')).toEqual({ confirmar: false, cancelar: false, devolver: true, editarItems: false, envio: 'guia', cobrar: false })
+    expect(accionesPedido('finalizado')).toEqual({ confirmar: false, cancelar: false, devolver: true, editarItems: false, envio: 'guia', cobrar: false, finalizar: false })
   })
   it('cancelado, devuelto o desconocido: nada', () => {
     for (const e of ['cancelado', 'devuelto', 'raro', '']) {
-      expect(accionesPedido(e)).toEqual({ confirmar: false, cancelar: false, devolver: false, editarItems: false, envio: 'nada', cobrar: false })
+      expect(accionesPedido(e)).toEqual({ confirmar: false, cancelar: false, devolver: false, editarItems: false, envio: 'nada', cobrar: false, finalizar: false })
     }
   })
 })
@@ -259,5 +260,18 @@ describe('cobro [RF-PAG-01][RF-PAG-05][RN-PAG-02] (T-M4-06)', () => {
     const vista = construirVistaPedido(fila)
     expect(vista.cobros.map((c) => c.id)).toEqual(['g1', 'g2', 'g9'])
     expect(vista.saldo).toBe(0)
+  })
+})
+
+describe('faltaParaFinalizar [RF-VEN-05]', () => {
+  const falta = (entrega_tipo: string, envio_costo: number) => faltaParaFinalizar(construirVistaPedido({ id: 'p1', estado: 'confirmado', entrega_tipo, envio_costo }))
+  it('con transportadora exige costo de envío mayor que cero', () => {
+    expect(falta('transportadora', 0)).toMatch(/costo del envío/)
+    expect(falta('transportadora', 8000)).toBeUndefined()
+  })
+  it('entrega propia o recoge el cliente no exigen costo; sin tipo de entrega no se puede', () => {
+    expect(falta('propia', 0)).toBeUndefined()
+    expect(falta('recoge', 0)).toBeUndefined()
+    expect(falta('', 0)).toMatch(/tipo de entrega/)
   })
 })
