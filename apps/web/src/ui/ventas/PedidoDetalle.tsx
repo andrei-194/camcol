@@ -30,7 +30,7 @@ import {
   type VistaPedido,
 } from '../../application/ventas/detalle'
 import { ETIQUETA_ESTADO_VENTA, usePedidos } from '../../application/ventas/lista'
-import type { Fila } from '../../infra/db/db'
+import type { CaminoDB, Fila } from '../../infra/db/db'
 import { leerHistorialPedido, type EventoPedido } from '../../infra/supabase/historial'
 import { ErrorDominio, RequiereConexionError, type OpNueva } from '../../infra/sync/writer'
 import { formatCOP, formatCantidad, hoyBogota } from '../../lib/formato'
@@ -49,8 +49,22 @@ import { usePendientesCtx } from '../pendientes/contexto'
 
 type Panel = 'cancelar' | 'devolver' | 'items' | 'envio' | 'cobro' | null
 const ENTREGAS: Record<string, string> = { transportadora: 'Transportadora', propia: 'Entrega propia', recoge: 'Recoge el cliente' }
-const MEDIOS: Record<string, string> = { efectivo: 'Efectivo', nequi: 'Nequi', daviplata: 'Daviplata', transferencia: 'Transferencia', tarjeta: 'Tarjeta', otro: 'Otro' }
+const MEDIOS: Record<string, string> = Object.fromEntries(MEDIOS_COBRO.map((m) => [m.valor, m.texto]))
 const SIN_CONEXION = 'Esta acción requiere conexión. Conéctate e intenta de nuevo.'
+const COBRO_REGISTRADO = 'Cobro registrado.'
+const COBRO_INCIERTO = 'Se perdió la conexión y no sabemos si el cobro quedó registrado. Revisa los cobros; si reintentas desde aquí no se duplica.'
+
+/** Cobro enviado sin respuesta. Vive fuera de la pantalla para que cerrar el panel o salir no genere otro pago. */
+interface CobroSinConfirmar {
+  datos: DatosCobro
+  opId: string
+}
+const porBase = new WeakMap<CaminoDB, Map<string, CobroSinConfirmar>>()
+function cobrosSinConfirmar(db: CaminoDB): Map<string, CobroSinConfirmar> {
+  let mapa = porBase.get(db)
+  if (!mapa) porBase.set(db, (mapa = new Map()))
+  return mapa
+}
 
 type CargaHistorial = { fase: 'cargando' } | { fase: 'error' } | { fase: 'listo'; eventos: EventoPedido[] }
 
@@ -118,15 +132,23 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return setMensaje({ tono: 'error', texto: SIN_CONEXION })
     setEnviando(true)
     setMensaje(null)
+    const cobro = op.tipo === 'pago.cobrar' ? (op.datos as DatosCobro) : null
     const firma = JSON.stringify([op.tipo, op.datos])
-    if (intento.current?.firma !== firma) intento.current = { firma, opId: uuidV7() }
+    const pendiente = cobro ? cobrosSinConfirmar(db).get(id) : undefined
+    if (pendiente && JSON.stringify([op.tipo, pendiente.datos]) === firma) intento.current = { firma, opId: pendiente.opId }
+    else if (intento.current?.firma !== firma) intento.current = { firma, opId: uuidV7() }
+    const opId = intento.current.opId
+    const sinRespuesta = () => {
+      if (!cobro) return setMensaje({ tono: 'error', texto: SIN_CONEXION, origen })
+      cobrosSinConfirmar(db).set(id, { datos: cobro, opId })
+      setMensaje({ tono: 'error', texto: COBRO_INCIERTO, origen })
+      void refrescar().catch(() => undefined)
+    }
     try {
-      const r = await escritor.commit({ ...op, soloEnLinea: true, opId: intento.current.opId })
-      if (r.estado !== 'aplicada') {
-        setMensaje({ tono: 'error', texto: SIN_CONEXION, origen })
-        return
-      }
+      const r = await escritor.commit({ ...op, soloEnLinea: true, opId })
+      if (r.estado !== 'aplicada') return sinRespuesta()
       intento.current = null
+      if (cobro) cobrosSinConfirmar(db).delete(id)
       try {
         await db.transaction('rw', db.pedidos_venta, async () => {
           const actual = await db.pedidos_venta.get(id)
@@ -140,8 +162,16 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
       cargarHistorial()
       void refrescar().catch(() => undefined)
     } catch (err) {
-      if (err instanceof RequiereConexionError) setMensaje({ tono: 'error', texto: SIN_CONEXION, origen })
+      if (err instanceof RequiereConexionError) sinRespuesta()
       else if (err instanceof ErrorDominio) {
+        // El id del pago ya existe: el intento anterior sí entró, aunque su respuesta se perdió.
+        if (cobro && err.codigo === 'E_DUPLICADO') return cerrarCobro('El intento anterior sí quedó registrado. Revisa los cobros antes de registrar otro.')
+        // PLAN §4.3: un reintento puede responder así aunque el cobro sí entró; se relee el pedido.
+        if (cobro && (err.codigo === 'E_SOBREPAGO' || err.codigo === 'E_ESTADO')) {
+          await refrescar().catch(() => undefined)
+          const actual = await db.pedidos_venta.get(id)
+          if (actual && construirVistaPedido(actual).cobros.some((c) => c.id === cobro.id)) return cerrarCobro(COBRO_REGISTRADO)
+        }
         setMensaje({ tono: 'error', texto: mensajeErrorOp(err.codigo, err.message), origen })
         // El pedido cambió en otro lado: se trae lo vigente para que los botones y el estado se pongan al día.
         if (err.codigo === 'E_ESTADO' || err.codigo === 'E_REF' || err.codigo === 'E_SOBREPAGO') {
@@ -154,6 +184,17 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
     }
   }
 
+  /** El cobro pendiente quedó confirmado: se olvida el intento, se cierra el panel y se pide lo vigente. */
+  function cerrarCobro(aviso: string) {
+    cobrosSinConfirmar(db).delete(id)
+    intento.current = null
+    setPanel(null)
+    setMensaje({ tono: 'info', texto: aviso })
+    cargarHistorial()
+    void refrescar().catch(() => undefined)
+  }
+  const yaLlego = (pagoId: string) => vista.cobros.some((c) => c.id === pagoId)
+
   const cambiarEstado = (estado: 'confirmado' | 'cancelado' | 'devuelto', motivo = '', origen: Panel = null) =>
     enviar(
       { tipo: 'pedido_venta.cambiar_estado', datos: armarCambioEstado(id, estado, motivo) },
@@ -163,6 +204,8 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
     )
 
   const abrir = (p: Exclude<Panel, null>) => {
+    const pendiente = p === 'cobro' ? cobrosSinConfirmar(db).get(id) : undefined
+    if (pendiente && yaLlego(pendiente.datos.id)) return cerrarCobro(COBRO_REGISTRADO)
     setMensaje(null)
     setPanel((a) => (a === p ? null : p))
   }
@@ -243,10 +286,13 @@ export function PedidoDetalle({ leerHistorial = leerHistorialPedido }: { leerHis
       {panel === 'cobro' && quePuede.cobrar && (
         <PanelCobro
           vista={vista}
+          previo={cobrosSinConfirmar(db).get(id)?.datos}
+          yaLlego={yaLlego}
+          alConfirmar={() => cerrarCobro(COBRO_REGISTRADO)}
           enviando={enviando}
           avisoError={errorEnPanel}
           alCerrar={() => setPanel(null)}
-          alEnviar={(datos) => void enviar({ tipo: 'pago.cobrar', datos }, (actual, r) => pedidoTrasCobro(actual, datos, r), 'Cobro registrado.', 'cobro')}
+          alEnviar={(datos) => void enviar({ tipo: 'pago.cobrar', datos }, (actual, r) => pedidoTrasCobro(actual, datos, r), COBRO_REGISTRADO, 'cobro')}
         />
       )}
       {panel === 'envio' && quePuede.envio !== 'nada' && (
@@ -461,20 +507,29 @@ function PanelItems({ vista, articulos, nombreArticulo, enviando, avisoError, al
   )
 }
 
-function PanelCobro({ vista, enviando, avisoError, alCerrar, alEnviar }: {
+function PanelCobro({ vista, previo, yaLlego, alConfirmar, enviando, avisoError, alCerrar, alEnviar }: {
   vista: VistaPedido
+  previo?: DatosCobro
+  yaLlego: (pagoId: string) => boolean
+  alConfirmar: () => void
   enviando: boolean
   avisoError: React.ReactNode
   alCerrar: () => void
   alEnviar: (datos: DatosCobro) => void
 }) {
-  // Id del pago fijo mientras el panel está abierto: un reintento manda el mismo pago y el mismo op_id.
-  const [pagoId] = useState(uuidV7)
-  const [f, setF] = useState<FormCobro>(() => formCobroDe(vista, hoyBogota()))
+  // Id del pago fijo hasta que haya respuesta: un reintento manda el mismo pago, aunque se cierre el panel.
+  const [pagoId] = useState(() => previo?.id ?? uuidV7())
+  const [f, setF] = useState<FormCobro>(() =>
+    previo
+      ? { valor: new Intl.NumberFormat('es-CO').format(previo.valor), medio: previo.medio, fecha: previo.fecha, referencia: previo.referencia ?? '' }
+      : formCobroDe(vista, hoyBogota()),
+  )
   const [errores, setErrores] = useState<ReturnType<typeof validarCobro>>({})
   const poner = (parcial: Partial<FormCobro>) => setF((x) => ({ ...x, ...parcial }))
   function guardar(e: FormEvent) {
     e.preventDefault()
+    // Antes de validar: si el pull ya trajo este pago, el saldo local ya lo descontó.
+    if (yaLlego(pagoId)) return alConfirmar()
     const errs = validarCobro(f, vista, hoyBogota())
     setErrores(errs)
     if (Object.keys(errs).length === 0) alEnviar(armarCobro(vista.id, f, pagoId))
