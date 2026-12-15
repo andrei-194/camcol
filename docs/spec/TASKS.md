@@ -2,7 +2,7 @@
 
 > Versión 1.1 · Implementa `SPEC.md` según `PLAN.md`. **Una rama por tarea, que se integra en la rama `release/<hito>` sin PR; un solo PR por release (D-017).** TDD: la prueba se escribe **antes** y se ve fallar. Cada tarea cita los IDs que cierra; una tarea no termina si alguno de esos IDs no tiene prueba.
 > Estado: `[ ]` pendiente · `[~]` en curso · `[x]` hecha.
-> Cada tarea tiene un issue en Linear (proyecto *Camino PWA*, hitos H1 a H5) con el mismo código; el enlace va junto al código. Rama: `CAM-n-descripcion-corta`, creada desde `release/<hito>` (ver `AGENTS.md`).
+> Cada tarea tiene un issue en Linear (proyecto *Camino PWA*; hitos H1 a H5, más los de las olas 2, 3 y v1.1 del Plan MVP) con el mismo código; el enlace va junto al código. Rama: `CAM-n-descripcion-corta`, creada desde `release/<hito>` (ver `AGENTS.md`).
 
 **Definición de hecho (DoD) para toda tarea**
 - Pruebas nuevas y existentes en verde; `tsc --noEmit` y lint limpios.
@@ -20,13 +20,21 @@
 | Ola | Qué entra (en orden) | Release |
 |---|---|---|
 | 1 · Cerrar la venta | CAM-66 stock; verificación en teléfono y PR #33 a `main` | `release/h3-operacion` |
-| 2 · Teléfonos reales | CAM-82 despliegue con HTTPS (sin datos reales), CAM-84 spike en iPhone, CAM-10 protección de `main` | — |
-| 3 · Operar | CAM-68 ajustes y mermas; CAM-118 inventario inicial; CAM-70 a 73 tablero; CAM-75 backup y restauración; CAM-76 keep-alive; CAM-78 (solo cabeceras y secretos); CAM-83 UAT y carga de datos reales | `release/mvp` |
-| 4 · v1.1 (después de salir) | CAM-98 reembolsos; CAM-113 reembolso del anticipo de una compra cancelada; CAM-60 y CAM-64 documentos y PDF; CAM-63, 67, 69, 74, 77, 79, 80, 81 | por definir |
+| 2 · Teléfonos reales | CAM-82 despliegue con HTTPS (sin catálogo ni configuración reales), CAM-84 spike en iPhone, CAM-10 protección de `main` | `release/despliegue`, con su PR a `main` |
+| 3 · Operar | CAM-68 ajustes y mermas; CAM-118 inventario inicial; CAM-70 a 73 tablero; CAM-75 backup y restauración; CAM-76 keep-alive; CAM-78 (solo cabeceras y secretos); CAM-83 UAT; carga de catálogo, configuración y datos reales | `release/mvp` |
+| 4 · v1.1 (después de salir) | CAM-98 reembolsos; CAM-113 reembolso del anticipo de una compra cancelada; CAM-60 y CAM-64 documentos y PDF; CAM-63, 67, 69, 74, 77, 79, 80, 81 y el resto de CAM-78 | por definir |
 
-**Controles:** por tarea, prueba primero, todo en verde y `egm-lite` (`egm-review` además si hay migración, contrato o regla de negocio nueva). Por ola, prueba en teléfono a 360 px. Datos reales solo con despliegue, backup restaurado, inventario inicial y UAT aprobados. Alcance congelado: una idea nueva va a v1.1, salvo que impida vender, cobrar o cuadrar el stock.
+**Controles:** por tarea, prueba primero, todo en verde y `egm-lite` (`egm-review` además si hay migración, contrato o regla de negocio nueva). Por ola, prueba en teléfono a 360 px. Datos reales solo después del despliegue, el backup restaurado y el UAT aprobado. Alcance congelado: una idea nueva va a v1.1, salvo que impida vender, cobrar o cuadrar el stock.
 
-**Dependencias que cambian para el MVP:** CAM-82 se despliega antes del backup (CAM-75) porque todavía no hay datos reales, y el UAT (CAM-83) no espera los E2E completos (CAM-81).
+**Secuencia de la ola 3** (Cloudflare Pages despliega `main` y los workflows programados solo corren desde ella):
+1. Código de las tareas en `release/mvp`.
+2. PR `release/mvp` → `main`.
+3. `db-push.yml` a producción.
+4. Backup y restauración probada (CAM-75).
+5. UAT en un proyecto Supabase de ensayo, con una vista previa del front (verificar el cupo del plan gratuito; si no alcanza, en producción y se reinicia la base antes del paso 6).
+6. En producción: catálogo, configuración, inventario inicial y datos reales. CAM-83 se cierra aquí.
+
+**Dependencias que cambian para el MVP:** CAM-82 se despliega antes del backup (CAM-75): el primer `db push` va a una base vacía, y el catálogo y la configuración esperan al backup. El UAT (CAM-83) no espera los E2E completos (CAM-81).
 
 **Reparto:** el agente hace specs, pruebas, código, despliegue guiado y Linear; los socios lanzan `/egm:*`, prueban en teléfono, crean las cuentas de producción y deciden negocio.
 
@@ -119,6 +127,7 @@
 - [ ] **T-M5-04** ([CAM-64](https://linear.app/caminocol/issue/CAM-64)) Comprobante de compra PDF y compartir. Cierra: RF-COM-07.
 - [x] **T-M5-05** ([CAM-65](https://linear.app/caminocol/issue/CAM-65)) Gastos (con categoría, offline). Cierra: RF-PAG-03.
 - [x] ~~**T-M5-06**~~ *Eliminada (D13): no hay cuentas por pagar; las compras son de contado.*
+- [ ] **T-M5-07** ([CAM-113](https://linear.app/caminocol/issue/CAM-113)) Reembolso del anticipo de una orden de compra cancelada, sobre esa misma compra (D-031). Antes de implementar: `SPEC.md`, `PLAN.md` y `egm-review`. v1.1.
 
 ## M6 — Inventario
 - [ ] **T-M6-01** ([CAM-66](https://linear.app/caminocol/issue/CAM-66)) Pantalla de stock (físico/comprometido/en camino/disponible/faltante/costo) con etiqueta "datos al …". Cierra: RF-INV-01/05, [E15].
@@ -147,13 +156,13 @@
 
 ### Checklist UAT (T-M8-09)
 
-Para el MVP (D-031) se omiten emitir y compartir la remisión (paso 6, CAM-60) y se añade cargar el inventario inicial y registrar un ajuste antes del paso 2.
+Para salir (D-031) se omiten emitir y compartir la remisión (paso 6, CAM-60).
 
-1. Instalar la PWA en ambos teléfonos y abrir en modo avión.
+1. Instalar la PWA en ambos teléfonos. Con conexión, cargar el inventario inicial y registrar un ajuste; luego abrir en modo avión.
 2. Socia en modo avión: capturar un proveedor nuevo con foto y GPS, y una compra inmediata de 3 artículos.
-3. Verificar ⏳, stock "estimado" y que **nada** se sube solo.
+3. Verificar ⏳, stock con «datos al …» y que **nada** se sube solo.
 4. Recuperar señal, abrir Pendientes, revisar y subir; ver resultado ✔ y la foto vinculada.
-5. Socio ve en tiempo real stock y proveedor nuevo.
+5. El socio pulsa «Actualizar» y ve el stock y el proveedor nuevo.
 6. Crear en la PWA un pedido que llegó por WhatsApp (≤ 60 s); confirmar (reserva); registrar el cobro y finalizar con transportadora; emitir remisión; compartirla por WhatsApp.
 7. Intentar finalizar un pedido sin stock → mensaje claro; intentar finalizar sin pago → mensaje claro.
 8. Registrar un cobro, un gasto y revisar el dashboard del día y de la semana.

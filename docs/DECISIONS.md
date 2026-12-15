@@ -599,7 +599,11 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 ## D-031 · Plan MVP por olas — 2026-12-14
 
 - **Decisión (aprobada por el socio):** se sale con cuatro olas (detalle en «Plan MVP» de `TASKS.md`) en lugar del orden H3 → H4 → H5. Se adelanta el despliegue para probar en teléfonos reales y el MVP se publica con `release/mvp`.
-- **Fuera del MVP:** PDF y documentos por WhatsApp (CAM-60, CAM-64) y la pantalla de reembolsos (CAM-98).
-- **Dentro del MVP:** el tablero (CAM-70 a 73); el socio no quiere salir sin él.
+- **La spec no cambia:** lo aplazado sigue siendo MVP según `SPEC.md` §3.1 y D-015; se entrega después de salir (v1.1).
+- **Aplazado a v1.1:** reembolsos (CAM-98, RF-PAG-04..06 en pantalla) y anticipo de compra (CAM-113); documentos y PDF (CAM-60, CAM-64); necesidades de compra (CAM-63, RF-COM-06, E7); kardex (CAM-67, RF-INV-02); lotes (CAM-69, RF-INV-04); gráficos (CAM-74); ajustes de la app (CAM-77, RF-OPS-02, RNF-PERF-03); rendimiento (CAM-79, RNF-PERF-01/02); accesibilidad (CAM-80, RNF-UX-04); E2E completos (CAM-81); y de CAM-78, la auditoría de dependencias, el scrub de PII (RNF-SEC-06) y el checklist de `PLAN.md` §14.
+- **Mientras no exista CAM-98:** el dinero se devuelve a mano y el reembolso se registra cuando esté la pantalla; el servidor conserva el saldo por reembolsar.
+- **Antes de salir:** el tablero (CAM-70 a 73); el socio no quiere salir sin él.
+- **Primer despliegue:** `PLAN.md` §11 pide un backup reciente antes de `db-push`; el primero va a una base vacía y es la excepción. El catálogo y la configuración reales se cargan después de CAM-75 (regla 14).
+- **UAT:** en un proyecto Supabase de ensayo, para no dejar en producción movimientos que no se pueden borrar.
 - **Nueva tarea:** pantalla de inventario inicial (T-M6-05, CAM-118); la spec ya la cubre (RF-COM-01, RN-COM-04).
 - **CAM-113 (regla de negocio):** el anticipo de una compra cancelada se debe poder registrar como reembolso sobre esa misma compra. Va en v1.1; antes de implementarlo se escribe en `SPEC.md` y `PLAN.md` y pasa por `egm-review`.

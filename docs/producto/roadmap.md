@@ -16,8 +16,8 @@ Manda sobre los hitos y ciclos de abajo, que quedan como referencia. El detalle 
 
 1. **Cerrar la venta:** stock (CAM-66), verificación en teléfono y PR #33 a `main`.
 2. **Teléfonos reales:** desplegar pronto, sin datos reales; spike en iPhone; proteger `main`.
-3. **Operar (`release/mvp`):** ajustes, inventario inicial, tablero, backup restaurado, keep-alive, seguridad básica y UAT con datos reales.
-4. **v1.1:** reembolsos, documentos y PDF por WhatsApp, necesidades de compra, kardex, lotes y endurecimiento restante.
+3. **Operar (`release/mvp`):** ajustes, inventario inicial, tablero, backup restaurado, keep-alive, seguridad básica, UAT y, después, datos reales.
+4. **v1.1:** reembolsos, documentos y PDF por WhatsApp, necesidades de compra, kardex, lotes y endurecimiento restante. Siguen siendo parte del MVP de la spec.
 
 En Linear: la ola 1 usa el hito H3 y las olas 2, 3 y v1.1 tienen hito propio. Las fechas se recalibran al desplegar (ola 2).
 
@@ -75,7 +75,7 @@ Es un plan, no una promesa: se ajusta al cerrar cada ciclo.
 
 ## Seguimiento en Linear
 
-Proyecto **Camino PWA (back-office)**, con los hitos H1 a H5 y un issue por tarea de `docs/spec/TASKS.md` (CAM-26 a CAM-83, más CAM-10 como T-M0-04). El código de la tarea va en el título y el enlace a Linear va en `TASKS.md`. Los issues del plan de Odoo (CAM-5, 9, 11 a 13 y 15 a 25) quedaron cancelados con el motivo escrito en cada uno; CAM-6, 7 y 8 quedan como historia.
+Proyecto **Camino PWA (back-office)**, con los hitos H1 a H5 (más los de las olas 2, 3 y v1.1 del Plan MVP) y un issue por tarea de `docs/spec/TASKS.md` (CAM-26 a CAM-83, más CAM-10 como T-M0-04). El código de la tarea va en el título y el enlace a Linear va en `TASKS.md`. Los issues del plan de Odoo (CAM-5, 9, 11 a 13 y 15 a 25) quedaron cancelados con el motivo escrito en cada uno; CAM-6, 7 y 8 quedan como historia.
 
 ## Flujo de un pedido (objetivo de H3)
 
