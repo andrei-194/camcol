@@ -41,7 +41,14 @@ describe('calcularTotales', () => {
     expect(calcularTotales({ items: [{ cantidad: 1.5, precioUnitario: 333.33, tasaImpuesto: 19 }] }).impuestos).toBe(95)
   })
 
-  it('[RF-VEN-03] propiedad: total = subtotal − descuento + impuestos + envío y no depende del orden de los ítems', () => {
+  it('[RN-VEN-06] el total va en pesos enteros y la mitad sube; subtotal conserva centavos', () => {
+    const a = calcularTotales({ items: [{ cantidad: 1, precioUnitario: 14249.05 }] })
+    expect([a.subtotal, a.total]).toEqual([14249.05, 14249])
+    const b = calcularTotales({ items: [{ cantidad: 1, precioUnitario: 14249.5 }] })
+    expect([b.subtotal, b.total]).toEqual([14249.5, 14250])
+  })
+
+  it('[RN-VEN-06] propiedad: total = subtotal − descuento + impuestos + envío al peso, sin depender del orden de los ítems', () => {
     const item = fc.record({
       cantidad: fc.integer({ min: 1, max: 50000 }).map((n) => n / 1000),
       precioUnitario: fc.integer({ min: 0, max: 50_000_000 }).map((n) => n / 100),
@@ -52,7 +59,10 @@ describe('calcularTotales', () => {
         const t = calcularTotales({ items, descuentoValor: desc, envioCobrado: envio })
         const inv = calcularTotales({ items: [...items].reverse(), descuentoValor: desc, envioCobrado: envio })
         expect(inv).toEqual(t)
-        expect(Math.round((t.subtotal - desc + t.impuestos + envio) * 100)).toBe(Math.round(t.total * 100))
+        const centavos = Math.round((t.subtotal - desc + t.impuestos + envio) * 100)
+        // mitad hacia afuera del cero, como round(numeric)
+        const pesos = Math.sign(centavos) * Math.floor((Math.abs(centavos) + 50) / 100)
+        expect(t.total).toBe(pesos + 0)
       }),
     )
   })
