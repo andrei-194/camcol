@@ -154,6 +154,8 @@ await test('[RN-VEN-03] un finalizado con centavos conserva su total al cambiar 
   assert.equal(await total(cerrado), 14249.05);
   ok(await aplicar('pedido_venta.cambiar_estado', { pedido_id: cerrado, estado: 'devuelto', motivo: 'Llegó roto' }));
   assert.equal(await total(cerrado), 14249.05);
+  await q(`update pedidos_venta set notas = 'x' where id = $1`, [cerrado]);   // ya estaba devuelto
+  assert.equal(await total(cerrado), 14249.05);
 });
 
 await test('[RN-VEN-06] pv_total y las funciones reemplazadas declaran search_path', async () => {

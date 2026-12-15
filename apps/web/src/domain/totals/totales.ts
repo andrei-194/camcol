@@ -1,7 +1,7 @@
 // Totales de un pedido de venta (T-M4-01, CAM-55). RF-VEN-03, RN-COS-03. TypeScript puro.
 //
 // Es la VISTA PREVIA del cálculo del servidor (regla 3: el servidor decide). Replica exacto lo que hacen
-// `pv_recalcular` y `trg_pv_totales` (0001) y `v_ventas_pedido`, con la prueba de paridad `domain/paridad.test.ts`:
+// `pv_recalcular` (0001), `trg_pv_totales` y `pv_total` (0021) y `v_ventas_pedido`, con la prueba de paridad `domain/paridad.test.ts`:
 //   subtotal  = Σ round(cantidad × precio_unitario, 2)                      por línea
 //   impuestos = Σ round(cantidad × precio_unitario × tasa / 100, 2)         por línea
 //   total     = round(subtotal − descuento_valor + impuestos + envio_cobrado)   al peso (`pv_total`, 0021; RN-VEN-06)
