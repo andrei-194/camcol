@@ -91,8 +91,9 @@ await test('[RN-VEN-05][RN-INV-03][RN-COS-02] confirmar, cobrar y finalizar con 
   assert.equal(c.status, 200, JSON.stringify(c.json));
   const sinPago = await rest(T, 'PATCH', `pedidos_venta?id=eq.${pedidoId}`, { body: { estado: 'finalizado' } });
   assert.ok(sinPago.status >= 400 && /no está pagado por completo/.test(JSON.stringify(sinPago.json)), JSON.stringify(sinPago.json));
-  const pago = await rest(T, 'POST', 'pagos', { body: { direccion: 'cobro', pedido_venta_id: pedidoId, medio: 'nequi', valor: 40000, pagado_por: socio.id } });
-  assert.equal(pago.status, 201, JSON.stringify(pago.json));
+  // T-M1-21 (D-027): el cobro va por la op pago.cobrar, no por POST /pagos.
+  const pago = ok(await unica([op('pago.cobrar', { pedido_id: pedidoId, medio: 'nequi', valor: 40000, pagado_por: socio.id })]));
+  assert.equal(Number(pago.saldo), 0);
   const f = await rest(T, 'PATCH', `pedidos_venta?id=eq.${pedidoId}`, { body: { estado: 'finalizado' }, headers: { Prefer: 'return=representation' } });
   assert.equal(f.status, 200, JSON.stringify(f.json));
   assert.equal(f.json[0].estado, 'finalizado');

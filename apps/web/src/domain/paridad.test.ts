@@ -20,7 +20,7 @@ import {
 const MIGRACIONES = [
   '0001_core.sql', '0002_sync.sql', '0003_aplicar_ops.sql', '0005_sync_pull.sql', '0006_fix_touch_padre.sql',
   '0011_candado_finalizados.sql', '0012_compra_apertura.sql', '0013_cerrar_escritura_directa.sql',
-  '0015_validaciones_pedido.sql', '0016_movimientos_solo_internos.sql', '0017_reembolsos.sql',
+  '0015_validaciones_pedido.sql', '0016_movimientos_solo_internos.sql', '0017_reembolsos.sql', '0019_ops_pedido_venta.sql', '0021_total_al_peso.sql',
 ]
 const NUM_RUNS = 120
 
@@ -122,6 +122,18 @@ describe('paridad con Postgres', () => {
       { numRuns: NUM_RUNS * 2 },
     )
   }, 120_000)
+
+  it('[RN-VEN-06] 14.249,50 → 14.250 en el cliente y en el servidor', async () => {
+    const p: Pedido = {
+      items: [{ art: 0, cantidad: 1, precioLista: 28499, descuentoPct: 50, tasaImpuesto: 0 }],
+      descuentoValor: 0, envioCobrado: 0, envioCosto: 0, costos: [0, 0, 0],
+    }
+    const { id, error } = await crearPedido(p)
+    expect(error).toBeNull()
+    const t = calcularTotales({ items: itemsDominio(p) })
+    const s = await one(`select total from pedidos_venta where id = $1`, [id])
+    expect([t.total, n(s.total)]).toEqual([14250, 14250])
+  })
 
   it('[RF-VEN-03] subtotal, impuestos y total = lo que calculan los triggers pvi_recalc y pv_totales (±0)', async () => {
     await fc.assert(

@@ -40,6 +40,11 @@ export interface OpNueva {
   filasLocales?: FilaLocal[]
   /** Fuerza «solo con conexión» aunque el tipo admita offline (p. ej. `tercero.crear` de un cliente, D-009). */
   soloEnLinea?: boolean
+  /**
+   * `op_id` del intento. Un reenvío del mismo intento (misma operación, mismos datos) debe llevar el mismo: así, si el
+   * servidor ya la aplicó y se perdió la respuesta, contesta `ya_aplicada` en vez de duplicar.
+   */
+  opId?: string
 }
 
 export type ResultadoCommit =
@@ -107,7 +112,7 @@ export function crearEscritor(opciones: OpcionesEscritor) {
       }
 
       const op: OpOutbox = {
-        op_id: nuevoId(),
+        op_id: nueva.opId ?? nuevoId(),
         tipo: nueva.tipo,
         datos: nueva.datos,
         estado: 'pendiente',

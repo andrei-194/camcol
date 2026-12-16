@@ -1,0 +1,43 @@
+# Triage de la revisión EGM · PLAN.md §4.3, ops de pedido de venta (CAM-115, T-M1-20)
+
+Estado: **aprobado por el socio y aplicado** (2026-12-06) a PLAN §4.3, D-025 y TASKS T-M1-20.
+
+**Objetivo:** `docs/spec/PLAN.md`, líneas 174-218.
+**Origen:** `zoom_out_report.md`, `comprehension_report.md`, `critic_report.md`, `intermediate_zoom_out_report.md` e `implementation_readiness_report.md` (este directorio). Los ~50 hallazgos se agrupan en las 9 raíces R1 a R9 del zoom out intermedio.
+
+Comprobado en el repo antes de clasificar: `trg_pv_candado` (0011) no compara `entrega_tipo`; 0013 no cierra la RLS (`escritura_directa.test.mjs` 69-100 actualiza `pedidos_venta` directo); los mensajes de 0015 («RF-VEN-05: …») no cumplen el regex de `aplicar_ops`; `pvi_recalc` recalcula la cabecera fila a fila y `pv_totales` (0017) compara con `cobrado_neto` en cada UPDATE. Los hallazgos B1, B3 y M-A de la etapa 9 son correctos.
+
+## PROPOSE FIX (se aplican al contrato)
+
+| Raíz | Qué se escribe en el contrato |
+| --- | --- |
+| **R1** validaciones duplicadas | Los triggers (`trg_pv_estado`, `trg_pv_validar`, `pv_candado`, `pv_totales`) son la **red de seguridad**; la op comprueba antes solo para dar un código estable. **No** se reemplazan triggers en 0019. Orden en `finalizado`: `E_ESTADO` → `DATOS_INVALIDOS` → `E_ENVIO` → `E_PAGO` → `E_STOCK`. Fórmulas: `E_ENVIO` = `entrega_tipo = 'transportadora'` y `envio_costo ≤ 0`; `E_PAGO` = `Σ pagos(direccion='cobro') < subtotal − descuento_valor + impuestos + envio_cobrado`; `E_STOCK` = por artículo, `Σ movimientos_inventario.cantidad < Σ items.cantidad` (stock físico). Se **quita** la frase «descuento > subtotal o total negativo» de `finalizado` (la cubren `editar_items` y el trigger). Catálogo de códigos (línea 134) suma `E_ENVIO`, `E_PAGO` y `E_TOTAL`. |
+| **R2** envío en `cambiar_estado` | Se **quitan** `entrega_tipo` y `envio_costo` del payload de `cambiar_estado`. La pantalla llama `editar_envio` y luego `cambiar_estado`; `E_ENVIO` se evalúa sobre lo guardado. |
+| **R3** `editar_items` | (1) La op calcula el estado final antes de escribir, valida `E_TOTAL` (`total < cobrado_neto`, con código propio) y el descuento sobre ese resultado, y escribe en orden **insertar → actualizar → borrar**; prueba en rojo con anticipo y cambio del ítem A por el B. (2) Aviso `STOCK` único para `recibido` y `confirmado`: `{codigo:'STOCK', articulo_id, faltante}` si `v_stock.faltante > 0` para un artículo tocado (límite: en `recibido` solo ve la falta que ya existe). (3) **Reprecio:** las filas con `id` del pedido que mantienen `articulo_id` y `cantidad` conservan `precio_lista` y `tasa_impuesto`; las nuevas y las que cambian de artículo o cantidad usan `precio_para` y la tasa del artículo; `precio_unitario = round(precio_lista·(1−pct/100), 2)` siempre. (4) `articulo_id` repetido en `items` → `DATOS_INVALIDOS`. (5) `id` repetido → `DATOS_INVALIDOS`; `id` desconocido = ítem nuevo con ese `id` (como `crear`); `id` de otro pedido → `E_REF`. `item_ids` = todos los ítems resultantes, en el orden del payload. Borrado físico. (6) Descuento efectivo (enviado o guardado) ≤ subtotal de los ítems resultantes → `DATOS_INVALIDOS`. `PRECIO_CAMBIO`: solo en filas nuevas o cambiadas, `campo` siempre `precio_unitario`, comparado con el calculado, umbral 0,01. |
+| **R4** `cambiar_estado` | Tabla de las 5 transiciones de `pv_transicion_valida`. Destino fuera de `confirmado \| finalizado \| cancelado \| devuelto` → `DATOS_INVALIDOS`; transición no permitida o repetir el estado → `E_ESTADO`. `cancelado` y `devuelto` en viñetas separadas: el pedido **sí** cambia de estado, el dinero no se devuelve y queda con reembolso pendiente (`v_por_reembolsar`; RN-VEN-02, RN-PAG-06; se devuelve con `pago.reembolsar`). `motivo` solo se guarda en `cancelado` y `devuelto`; en los demás destinos la op no lo escribe. «Pago incompleto» = `cobrado < total`. Salida `{pedido_id, estado, total}` con el total posterior. |
+| **R5** `editar_envio` | Presencia de la clave (no su valor) decide qué se cambia. `null` y `''` borran `transportadora` y `guia`; `null` en `envio_costo`, `envio_cobrado` o `entrega_tipo` → `DATOS_INVALIDOS`. Sin ningún campo editable → `DATOS_INVALIDOS`. `E_ESTADO` se evalúa **antes** que los valores y por presencia: en `finalizado`, enviar `envio_costo`, `envio_cobrado` o `entrega_tipo` (aunque el valor sea igual) → `E_ESTADO` (regla de la op; `pv_candado` solo cubre dinero, no `entrega_tipo`); en `cancelado` y `devuelto`, cualquier campo → `E_ESTADO`. `envio_*` ≥ 0. `E_TOTAL` si bajar `envio_cobrado` deja el total por debajo de `cobrado_neto`. Enumerar `entrega_tipo`. `transportadora` y `guia` viejas no se limpian solas. La op no valida `envio_*` según `entrega_tipo` (RN-VEN-04 es informativa). |
+| **R6** redacción | Reescribir la apertura; cortar 177-178 a «mismas reglas comunes que 0018, con `pedidos_venta`»; último paso del orden = «reglas propias de la op»; una cita por regla (el candado viene de 0011/RN-COS-02, la edición de ítems de `trg_pvi_guard`; se deja de citar `RN-VEN-03` con tres sentidos); quitar fórmulas copiadas de 169; partir 180; sublistas en `finalizado` y en los estados de `editar_envio`; marcar obligatorios con `?`; encabezado «a implementar»; decir que `pedidos_venta.op_id` queda nulo y que un pedido borrado o un `pedido_id` ajeno da `E_REF`. |
+| **R7** idempotencia | Sin cambio de `aplicar_ops`. Se escribe como **límite conocido**: un reintento concurrente de `cambiar_estado` con el mismo `op_id` puede dar `E_ESTADO`; la PWA lo trata como éxito si el pedido ya está en el estado pedido. `ya_aplicada` devuelve el resultado guardado en `sync_ops`. |
+| **R8** archivos y pruebas | Nueva subsección «Cliente y pruebas» con la lista cerrada de archivos (migración `0019`, `tests/db/op_pedido_venta_posterior.test.mjs` con 0010 cargada como fixture, un caso de concurrencia en `tests/integration/`, `tiposOp.ts` con tres entradas `admiteOffline: false`, `resumen.ts`, su prueba, PLAN 117 y TASKS) y la matriz mínima (un caso feliz y uno por cada código de cada op, más el caso de anticipo y los triggers forzados una vez). Las pruebas de `finalizado` insertan cobros por SQL hasta T-M4-06 (no existe `pago.cobrar`). Alternativas descartadas en D-025. |
+| **M-A** | «La 0013 cerró la escritura directa» se reformula: la op es la **vía única de la PWA por convención** (regla 4); la RLS todavía permite escribir directo a un miembro. No se promete prueba de «escritura directa imposible». |
+| **M-B** helper de precios | Se declara la **duplicación como deuda consciente** (como 0018) y se prohíbe tocar `op_pedido_venta_crear` en 0019. Se evita así redefinir `crear` y su regresión. |
+
+## CONTEST (no se aplica; se justifica en D-025)
+
+| Hallazgo | Motivo |
+| --- | --- |
+| K2 control de versión (`updated_at_esperado`, `E_CONFLICTO`) | Dos socios; `for update` serializa. Añadiría un campo y un código a cada op y a la PWA. D-025: «sin control de versión; gana la última». |
+| K6 ops para dirección, municipio, fecha estimada, notas y cliente | No es parte de T-M4-05a. Será otra op posterior si la pantalla de editar pedido las pide; no se amplía `editar_envio`. No-objetivo. |
+| K7 advertencias y saldo en la salida de `cambiar_estado` | La pantalla lee `v_stock` y `v_por_reembolsar`. |
+| K20 auditoría o motivo en ediciones | `updated_at` basta; no hay requisito en SPEC. |
+| M5 (opción) reemplazar `trg_pv_estado` y `trg_pv_validar` en 0019 | Migración mayor con riesgo sobre 0001, 0011 y 0017 para ganar un código en caso de carrera. |
+| K21 revocar `EXECUTE` a `authenticated` | Mismo patrón que 0010 y 0018. Se declara aceptado. |
+| N9 «borrar todo y reinsertar» | La UI necesita ids estables (T-M2-03). |
+| C12 copiar las decisiones D-009 y D-025 dentro del bloque | Basta una frase de contexto y la remisión a D-025. |
+| K5 vía para bajar el total de un pedido pagado | No se construye; queda como **límite explícito** («un pedido pagado no baja de total; el reembolso solo entra en `cancelado`/`devuelto`, RN-PAG-03») y la pantalla muestra `E_TOTAL`. |
+
+## Qué cambia fuera de PLAN.md si se aprueba
+
+- **D-025:** agregar (a) reprecio parcial, (b) `STOCK` por `faltante`, (c) `articulo_id` repetido rechazado, (d) `id` desconocido = ítem nuevo, (e) `finalizado` sin campos de envío, (f) límite de idempotencia, (g) sin control de versión, (h) alternativas descartadas (una sola `actualizar`, ops granulares), (i) los CONTEST de arriba. Todos son «valores por defecto tomados, a revisar por el socio».
+- **TASKS.md T-M1-20:** lista de archivos y casos de prueba.
+- **SPEC:** sin cambios (ningún requisito nuevo); `E_ENVIO` y `E_TOTAL` solo se documentan en el catálogo de PLAN.

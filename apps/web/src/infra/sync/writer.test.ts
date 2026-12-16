@@ -66,6 +66,15 @@ describe('[RF-SYN-01] commit: aplica en el servidor o encola si falla la red', (
     expect(await db.outbox.count()).toBe(1)
   })
 
+  it('[hallazgo CAM-56] con `opId` propio, un reenvío tras perder la respuesta no duplica (ya_aplicada)', async () => {
+    srv.perderRespuesta = true
+    const e = escritor({ enLinea: () => true })
+    await expect(e.commit({ tipo: 'pedido_venta.crear', datos: pedido, opId: 'intento-1' })).rejects.toBeInstanceOf(RequiereConexionError)
+    const r = await e.commit({ tipo: 'pedido_venta.crear', datos: pedido, opId: 'intento-1' })
+    expect(r).toMatchObject({ estado: 'aplicada', ya_aplicada: true, op_id: 'intento-1' })
+    expect(srv.aplicadas.size).toBe(1)
+  })
+
   it('navigator.onLine=false solo es una pista: se salta el intento y se encola', async () => {
     const r = await escritor({ enLinea: () => false }).commit({ tipo: 'gasto.registrar', datos: gasto() })
     expect(r).toMatchObject({ estado: 'encolada', motivo: 'sin_conexion' })

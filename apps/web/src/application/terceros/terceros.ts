@@ -11,19 +11,23 @@ export function normalizar(t: string): string {
 }
 const soloDigitos = (t: unknown) => String(t ?? '').replace(/\D/g, '')
 
-/** Búsqueda instantánea por nombre, teléfono o documento (sin tildes ni mayúsculas) y filtro por rol. */
-export function filtrarTerceros(todos: Tercero[], texto: string, rol: FiltroRol): Tercero[] {
+/** ¿El tercero coincide con lo escrito? Nombre, teléfono o documento, sin tildes ni mayúsculas; vacío coincide con todos. */
+export function coincideTercero(t: Tercero, texto: string): boolean {
   const q = normalizar(texto)
   const d = soloDigitos(texto)
+  if (!q) return true
+  if (normalizar(String(t['nombre'] ?? '')).includes(q)) return true
+  if (normalizar(String(t['numero_documento'] ?? '')).includes(q)) return true
+  if (normalizar(String(t['telefono'] ?? '')).includes(q)) return true
+  return d.length > 0 && (soloDigitos(t['telefono']).includes(d) || soloDigitos(t['numero_documento']).includes(d))
+}
+
+/** Búsqueda instantánea por nombre, teléfono o documento (sin tildes ni mayúsculas) y filtro por rol. */
+export function filtrarTerceros(todos: Tercero[], texto: string, rol: FiltroRol): Tercero[] {
   return todos
+    .filter((t) => !t['deleted_at']) // los borrados no salen en listas ni búsquedas (RF-TER-06)
     .filter((t) => rol === 'todos' || (t.roles ?? []).includes(rol))
-    .filter((t) => {
-      if (!q) return true
-      if (normalizar(String(t['nombre'] ?? '')).includes(q)) return true
-      if (normalizar(String(t['numero_documento'] ?? '')).includes(q)) return true
-      if (normalizar(String(t['telefono'] ?? '')).includes(q)) return true
-      return d.length > 0 && (soloDigitos(t['telefono']).includes(d) || soloDigitos(t['numero_documento']).includes(d))
-    })
+    .filter((t) => coincideTercero(t, texto))
     .sort((a, b) => String(a['nombre'] ?? '').localeCompare(String(b['nombre'] ?? ''), 'es'))
 }
 
@@ -134,4 +138,84 @@ export function filaLocal(datos: Record<string, unknown>): Tercero {
   if (datos['es_cliente']) roles.push('cliente')
   if (datos['es_proveedor']) roles.push('proveedor')
   return { ...(datos as { id: string }), roles }
+}
+
+const textoDe = (v: unknown) => String(v ?? '')
+
+/** Formulario de edición con lo que el tercero ya tiene (RF-TER-06). */
+export function formDeTercero(t: Tercero): FormTercero {
+  const cliente = !!t['es_cliente'] || (t.roles ?? []).includes('cliente')
+  const proveedor = !!t['es_proveedor'] || (t.roles ?? []).includes('proveedor')
+  return {
+    rol: cliente && proveedor ? 'ambos' : cliente ? 'cliente' : proveedor ? 'proveedor' : '',
+    nombre: textoDe(t['nombre']),
+    telefono: textoDe(t['telefono']),
+    tipo_documento: textoDe(t['tipo_documento']) || 'CC',
+    numero_documento: textoDe(t['numero_documento']),
+    municipio: textoDe(t['municipio']),
+    vereda: textoDe(t['vereda']),
+    direccion: textoDe(t['direccion']),
+    latitud: textoDe(t['latitud']),
+    longitud: textoDe(t['longitud']),
+    productos_ofrecidos: textoDe(t['productos_ofrecidos']),
+    notas: textoDe(t['notas']),
+    consentimiento: !!t['consentimiento_datos'],
+  }
+}
+
+/**
+ * Columnas que el usuario cambió, y solo esas (E19): un celular con datos viejos no pisa lo que otro socio cambió.
+ * El consentimiento solo viaja al concederlo; nunca se baja ni se borra, ni al quitar el rol cliente.
+ */
+export function cambiosTercero(original: Tercero, form: FormTercero, ahora: Date): Record<string, unknown> {
+  const actual = formDeTercero(original)
+  const cambios: Record<string, unknown> = {}
+  const texto = (campo: 'nombre' | 'municipio' | 'vereda' | 'direccion' | 'notas', vacioNull: boolean) => {
+    const nuevo = form[campo].trim()
+    if (nuevo !== actual[campo].trim()) cambios[campo] = nuevo === '' && vacioNull ? null : nuevo
+  }
+  texto('nombre', false)
+  texto('municipio', true)
+  texto('vereda', true)
+  texto('direccion', true)
+  texto('notas', true)
+
+  const tel = soloDigitos(form.telefono)
+  if (tel !== soloDigitos(actual.telefono)) cambios['telefono'] = tel === '' ? null : tel
+
+  const doc = form.numero_documento.trim()
+  if (doc !== actual.numero_documento.trim() || (doc !== '' && form.tipo_documento !== actual.tipo_documento)) {
+    cambios['numero_documento'] = doc === '' ? null : doc
+    cambios['tipo_documento'] = doc === '' ? null : form.tipo_documento
+  }
+
+  const lat = numero(form.latitud)
+  const lng = numero(form.longitud)
+  if (lat !== numero(actual.latitud)) cambios['latitud'] = lat
+  if (lng !== numero(actual.longitud)) cambios['longitud'] = lng
+
+  if (esProveedor(form.rol)) {
+    const prod = form.productos_ofrecidos.trim()
+    if (prod !== actual.productos_ofrecidos.trim()) cambios['productos_ofrecidos'] = prod === '' ? null : prod
+  }
+
+  if (esCliente(form.rol) !== esCliente(actual.rol)) cambios['es_cliente'] = esCliente(form.rol)
+  if (esProveedor(form.rol) !== esProveedor(actual.rol)) cambios['es_proveedor'] = esProveedor(form.rol)
+  if (esCliente(form.rol) && form.consentimiento && !original['consentimiento_datos']) {
+    cambios['consentimiento_datos'] = true
+    cambios['consentimiento_en'] = ahora.toISOString()
+  }
+  return cambios
+}
+
+/** Lo que el servidor ya aceptó, para reflejarlo en el teléfono sin esperar al pull: las columnas y, si cambiaron, los roles. */
+export function parcheLocal(original: Tercero, cambios: Record<string, unknown>): Record<string, unknown> {
+  const parche = { ...cambios }
+  if ('es_cliente' in cambios || 'es_proveedor' in cambios) {
+    const antes = formDeTercero(original).rol
+    const cliente = 'es_cliente' in cambios ? !!cambios['es_cliente'] : esCliente(antes)
+    const proveedor = 'es_proveedor' in cambios ? !!cambios['es_proveedor'] : esProveedor(antes)
+    parche['roles'] = [...(cliente ? ['cliente'] : []), ...(proveedor ? ['proveedor'] : [])]
+  }
+  return parche
 }
