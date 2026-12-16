@@ -130,7 +130,7 @@
 - [ ] **T-M5-07** ([CAM-113](https://linear.app/caminocol/issue/CAM-113)) Reembolso del anticipo de una orden de compra cancelada, sobre esa misma compra (D-031). Antes de implementar: `SPEC.md`, `PLAN.md` y `egm-review`. v1.1.
 
 ## M6 — Inventario
-- [ ] **T-M6-01** ([CAM-66](https://linear.app/caminocol/issue/CAM-66)) Pantalla de stock (físico/comprometido/en camino/disponible/faltante/costo) con etiqueta "datos al …". Cierra: RF-INV-01/05, [E15].
+- [x] **T-M6-01** ([CAM-66](https://linear.app/caminocol/issue/CAM-66)) Pantalla de stock (físico/comprometido/en camino/disponible/faltante/costo) con etiqueta "datos al …". Cierra: RF-INV-01/05, [E15].
 - [ ] **T-M6-02** ([CAM-67](https://linear.app/caminocol/issue/CAM-67)) Kardex por artículo (online). Cierra: RF-INV-02.
 - [ ] **T-M6-03** ([CAM-68](https://linear.app/caminocol/issue/CAM-68)) Ajustes y mermas con motivo (online). Cierra: RF-INV-03, RN-INV-01.
 - [ ] **T-M6-04** ([CAM-69](https://linear.app/caminocol/issue/CAM-69)) Lotes y alerta de vencimiento (≤ 60 días, informativa). Cierra: RF-INV-04, L2.
