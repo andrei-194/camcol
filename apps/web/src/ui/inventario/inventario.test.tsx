@@ -98,12 +98,10 @@ describe('pantalla de stock', () => {
     expect(screen.queryByRole('listitem', { name: 'Borrado' })).toBeNull()
   })
 
-  it('[RF-INV-05][E15] sin conexión muestra lo guardado con «Datos al dd/mm/aaaa, hh:mm» de Bogotá', async () => {
+  it('[RF-INV-05][E15] sin conexión muestra lo guardado', async () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     await db.stock.put(fila('a1', { fisico: 4 }))
-    await db.sync_meta.put({ tabla: 'global', last_sync: '2026-11-18T15:05:00Z' })
     montar()
-    expect(await screen.findByText('Datos al 18/11/2026, 10:05')).toBeInTheDocument()
     expect(dato(await tarjeta('Café 500 g'), 'Físico')).toBe('4 und')
   })
 
@@ -111,5 +109,40 @@ describe('pantalla de stock', () => {
     montar()
     expect(await screen.findByText(/Todavía no hay datos de inventario/)).toBeInTheDocument()
     expect(screen.queryByRole('listitem')).toBeNull()
+  })
+
+  it('[RF-INV-01] ya sincronizado y sin artículos no promete una primera sincronización', async () => {
+    await db.sync_meta.put({ tabla: 'global', last_sync: '2026-11-18T15:05:00Z' })
+    montar()
+    expect(await screen.findByText('No hay artículos con inventario.')).toBeInTheDocument()
+    expect(screen.queryByText(/primera sincronización/)).toBeNull()
+  })
+
+  it('[RF-INV-01] sin faltantes, ordena por nombre', async () => {
+    await db.articulos.put({ id: 'a0', producto_id: 'pr1', nombre: 'Zumo de cacao', activo: true })
+    await db.stock.bulkPut([fila('a0'), fila('a2'), fila('a1')])
+    montar()
+    await tarjeta('Zumo de cacao')
+    expect(screen.getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual([
+      'Café 500 g',
+      'Crema de cacao',
+      'Zumo de cacao',
+    ])
+  })
+
+  it.each([
+    ['comprometido', { comprometido: 1, disponible_para_prometer: -1, faltante: 1 }],
+    ['en camino', { en_camino: 1, disponible_para_prometer: 1 }],
+  ])('[RF-INV-01][RN-INV-02] un inactivo con algo %s se sigue mostrando', async (_, extra) => {
+    await db.articulos.put({ id: 'a3', producto_id: 'pr1', nombre: 'Viejo', activo: false })
+    await db.stock.put(fila('a3', extra))
+    montar()
+    expect((await tarjeta('Viejo')).getByText('Inactivo')).toBeInTheDocument()
+  })
+
+  it('[RF-INV-01] si no se puede leer lo guardado, lo dice', async () => {
+    vi.spyOn(db.stock, 'toArray').mockRejectedValue(new Error('fallo de lectura'))
+    montar()
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo leer el inventario')
   })
 })

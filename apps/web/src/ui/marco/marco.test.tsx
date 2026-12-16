@@ -5,7 +5,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AuthProvider } from '../../application/auth/AuthProvider'
-import { CaminoDB } from '../../infra/db/db'
+import { CaminoDB, db as dbGlobal } from '../../infra/db/db'
 import { AvisoActualizacionVista } from '../../pwa/AvisoActualizacion'
 import { AppRoutes } from '../../routes'
 import { servicioFalso } from '../../test/servicioAuthFalso'
@@ -170,10 +170,16 @@ describe('rutas del marco', () => {
     expect(screen.queryByRole('navigation', { name: 'Navegación principal' })).toBeNull()
   })
 
-  it('[RF-INV-01] /inventario abre la pantalla de stock', async () => {
-    enSesion('/inventario')
-    expect(await screen.findByRole('heading', { level: 1, name: 'Inventario' })).toBeInTheDocument()
-    expect(screen.queryByText(/llega pronto/i)).toBeNull()
+  it('[RF-INV-01][RF-INV-05][E15] /inventario abre el stock con un solo «Datos al …» en hora de Bogotá', async () => {
+    await dbGlobal.sync_meta.put({ tabla: 'global', last_sync: '2026-11-18T15:05:00Z' })
+    try {
+      enSesion('/inventario')
+      expect(await screen.findByRole('heading', { level: 1, name: 'Inventario' })).toBeInTheDocument()
+      expect(await screen.findByText('No hay artículos con inventario.')).toBeInTheDocument()
+      expect(await screen.findByText('Datos al 18/11/2026, 10:05')).toBeInTheDocument() // falla si sale dos veces
+    } finally {
+      await dbGlobal.sync_meta.clear()
+    }
   })
 
   it('Más reúne Pendientes, Catálogo, Clientes y proveedores, Gastos, Ajustes y Cómo instalar', async () => {
