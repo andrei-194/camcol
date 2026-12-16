@@ -622,3 +622,4 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **CLI de Supabase del lockfile:** `db-push.yml` usa `npm ci` y `npx supabase`, la misma versión que en local, sin acciones de terceros. Desde la CLI 3, `db push` necesita `--remote`.
 - **Backup:** el workflow no puede comprobarlo hasta que exista `backup.yml` (CAM-75); por ahora es una casilla que confirma quien lo lanza.
 - **Alcance en la ola 2:** sin catálogo ni configuración reales (D-031, regla 14). El *keep-alive* llega con CAM-76.
+- **Migración `0022`:** `grant select` explícito en `v_por_reembolsar`. El proyecto se crea sin acceso automático a las tablas nuevas; cada migración que cree una tabla o vista debe conceder sus permisos (`tests/db/privilegios_lectura.test.mjs` lo vigila).

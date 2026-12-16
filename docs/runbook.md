@@ -82,7 +82,7 @@ Las contraseñas y tokens se guardan en el gestor de contraseñas del socio y en
 
 ### 6.1 Supabase (una sola vez)
 
-1. En supabase.com crear un proyecto en el plan gratuito. Región: la más cercana a Colombia (*East US*). Postgres **17** (`supabase/config.toml`, `major_version`). Generar una contraseña de base de datos fuerte y guardarla.
+1. En supabase.com crear un proyecto en el plan gratuito. Región: la más cercana a Colombia (*East US*). Postgres **17** (`supabase/config.toml`, `major_version`). Generar una contraseña de base de datos fuerte y guardarla. En «Data API», dejar la API activada y **sin** conceder acceso automático a las tablas nuevas si el formulario lo pregunta (las migraciones conceden lo necesario).
 2. *Authentication > Sign In / Providers*: **desactivar «Allow new users to sign up»** y dejar activo solo *Email*. La configuración de `config.toml` es local y no se aplica al proyecto remoto.
 3. En *Account > Access Tokens* crear un token para el despliegue.
 4. En GitHub, *Settings > Secrets and variables > Actions*:
@@ -91,14 +91,17 @@ Las contraseñas y tokens se guardan en el gestor de contraseñas del socio y en
 
 ### 6.2 Migraciones
 
-GitHub, *Actions > DB push (producción) > Run workflow*, rama `main`, marcando la casilla del backup. El primer envío va a una base vacía y no necesita backup (D-031). Después, sin backup reciente no se corre. El paso «Migraciones que se van a aplicar» lista lo que entra.
+GitHub, *Actions > DB push (producción) > Run workflow*, rama `main`, marcando la casilla del backup. El primer envío va a una base vacía y no necesita backup (D-031). Después, sin backup reciente no se corre. El paso «Migraciones que se van a aplicar» deja la lista en el registro, pero **no es una aprobación**: se aplican justo después, sin pausa, y no hay marcha atrás. Las migraciones se revisan antes, en el PR a `main`.
+
+**Orden en cada release:** Cloudflare publica el front en cuanto se fusiona en `main`; la base no cambia hasta correr este workflow. Fusionar, esperar el CI de `main`, lanzar el `db push` de inmediato y comprobar la app. Cada migración tiene que seguir sirviendo al front anterior (los teléfonos se actualizan cuando el usuario acepta), y el front nuevo no debe romperse en los minutos en que la base aún es la anterior.
 
 Antes de aplicar `0021` en una base que ya tenga pedidos, correr la consulta previa de `PLAN.md` §4.3.
 
 ### 6.3 Usuarios
 
-1. *Authentication > Users > Add user*: un usuario por socio, con *Auto Confirm User*.
-2. En el *SQL Editor*, una vez por socio:
+1. En *Authentication > Sign In / Providers > Email*, subir el mínimo de contraseña a 12 caracteres: la app queda en internet.
+2. *Authentication > Users > Add user*: un usuario por socio, con *Auto Confirm User* y una contraseña generada en el gestor de contraseñas.
+3. En el *SQL Editor*, una vez por socio:
 
 ```sql
 insert into miembros (user_id, nombre)
@@ -106,7 +109,7 @@ select id, 'NOMBRE DEL SOCIO' from auth.users where email = 'CORREO DEL SOCIO'
 on conflict (user_id) do nothing;
 ```
 
-3. Comprobar que `select nombre from miembros;` devuelve los dos.
+4. Comprobar que `select nombre from miembros;` devuelve los dos.
 
 `npm run db:socios` es solo para la base local y no se usa aquí.
 
@@ -132,6 +135,14 @@ No hace falta `_redirects`: Pages sirve `index.html` en las rutas de la app mien
 - Abrir la URL `https://….pages.dev` en el teléfono e iniciar sesión.
 - Abrir directamente `https://….pages.dev/inventario`: carga la app, no un 404.
 - Instalar la PWA (`/instalar`) y abrirla sin conexión.
-- Intentar registrarse con un correo nuevo por la API no debe ser posible (registro desactivado en 6.1).
+- Comprobar que nadie puede registrarse (6.1, paso 2). En PowerShell, con la URL del proyecto y la clave pública:
+
+```powershell
+$url = 'https://PROYECTO.supabase.co'
+$clave = 'CLAVE_PUBLICA'
+Invoke-RestMethod -Method Post -Uri "$url/auth/v1/signup" -Headers @{ apikey = $clave } -ContentType 'application/json' -Body '{"email":"prueba-registro@example.com","password":"Una-clave-de-prueba-123"}'
+```
+
+  Tiene que **fallar** diciendo que el registro está desactivado (`signup_disabled`). Si en cambio devuelve un usuario, borrarlo en *Authentication > Users* y corregir 6.1.
 
 El plan gratuito de Supabase pausa un proyecto tras cerca de una semana sin actividad. Hasta que exista el *keep-alive* (CAM-76), si la app no responde hay que reactivarlo desde el panel.
