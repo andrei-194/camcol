@@ -612,4 +612,5 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 
 - **Contexto:** `docs/revisiones/drift/2026-12-16_DRIFT_REPORT.md`: requisitos de tareas marcadas hechas que la app no cumple en pantalla.
 - **Decisión (aprobada por el socio):** salen después, en v1.1: RF-CAT-01 (proveedor habitual y tasa de impuesto del artículo; editar o borrar productos), RF-COM-01 (notas y unidad de origen) y RF-PAG-03 (vincular un gasto a un pedido o compra). La spec no cambia.
-- **Pendiente de decidir:** RF-COM-05 (qué socio puso el dinero y foto en el pago posterior): antes de salir o en v1.1.
+- **RF-COM-05** (qué socio puso el dinero y foto en el pago posterior): también va a v1.1 (decisión del socio, 2026-12-16). Las compras y pagos registrados antes quedan sin ese dato.
+- **Tareas:** T-M5-08 (CAM-119, RF-COM-05) y T-M5-09 (CAM-120, el resto).

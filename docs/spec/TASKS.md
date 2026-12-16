@@ -22,7 +22,7 @@
 | 1 · Cerrar la venta | CAM-66 stock; verificación en teléfono y PR #33 a `main` | `release/h3-operacion` |
 | 2 · Teléfonos reales | CAM-82 despliegue con HTTPS (sin catálogo ni configuración reales), CAM-84 spike en iPhone, CAM-10 protección de `main` | `release/despliegue`, con su PR a `main` |
 | 3 · Operar | CAM-68 ajustes y mermas; CAM-118 inventario inicial; CAM-70 a 73 tablero; CAM-75 backup y restauración; CAM-76 keep-alive; CAM-78 (solo cabeceras y secretos); CAM-83 UAT; carga de catálogo, configuración y datos reales | `release/mvp` |
-| 4 · v1.1 (después de salir) | CAM-98 reembolsos; CAM-113 reembolso del anticipo de una compra cancelada; CAM-60 y CAM-64 documentos y PDF; CAM-63, 67, 69, 74, 77, 79, 80, 81 y el resto de CAM-78 | por definir |
+| 4 · v1.1 (después de salir) | CAM-98 reembolsos; CAM-113 reembolso del anticipo de una compra cancelada; CAM-60 y CAM-64 documentos y PDF; CAM-63, 67, 69, 74, 77, 79, 80, 81, 119, 120 y el resto de CAM-78 | por definir |
 
 **Controles:** por tarea, prueba primero, todo en verde y `egm-lite` (`egm-review` además si hay migración, contrato o regla de negocio nueva). Por ola, prueba en teléfono a 360 px. Datos reales solo después del despliegue, el backup restaurado y el UAT aprobado. Alcance congelado: una idea nueva va a v1.1, salvo que impida vender, cobrar o cuadrar el stock.
 
@@ -128,6 +128,8 @@
 - [x] **T-M5-05** ([CAM-65](https://linear.app/caminocol/issue/CAM-65)) Gastos (con categoría, offline). Cierra: RF-PAG-03.
 - [x] ~~**T-M5-06**~~ *Eliminada (D13): no hay cuentas por pagar; las compras son de contado.*
 - [ ] **T-M5-07** ([CAM-113](https://linear.app/caminocol/issue/CAM-113)) Reembolso del anticipo de una orden de compra cancelada, sobre esa misma compra (D-031). Antes de implementar: `SPEC.md`, `PLAN.md` y `egm-review`. v1.1.
+- [ ] **T-M5-08** ([CAM-119](https://linear.app/caminocol/issue/CAM-119)) Indicar qué socio puso el dinero (`pagado_por`) en «Nueva compra» y «Pagar», y foto de soporte en el pago posterior. Cierra en la interfaz: RF-COM-05. v1.1 (D-032).
+- [ ] **T-M5-09** ([CAM-120](https://linear.app/caminocol/issue/CAM-120)) Proveedor habitual, tasa de impuesto y edición o borrado de productos; notas y unidad de origen en la compra; gasto vinculado a pedido o compra. Cierra en la interfaz: RF-CAT-01, RF-COM-01, RF-PAG-03. v1.1 (D-032).
 
 ## M6 — Inventario
 - [x] **T-M6-01** ([CAM-66](https://linear.app/caminocol/issue/CAM-66)) Pantalla de stock (físico/comprometido/en camino/disponible/faltante/costo) con etiqueta "datos al …". Cierra: RF-INV-01/05, [E15].
