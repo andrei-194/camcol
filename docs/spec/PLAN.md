@@ -1,6 +1,6 @@
 # PLAN — Arquitectura técnica del MVP de Camino Col
 
-> Versión 1.3 · 2026-12-08 · Implementa `SPEC.md`. Orden de construcción en `TASKS.md`. Historial: 1.0 (2026-11-17) plan inicial; 1.1 lo alinea con lo construido (H1 cerrado; H2 en curso) y con D-009 a D-018; 1.2 (2026-11-20); 1.3 añade los contratos de 0018 a 0020 (D-025 a D-027).
+> Versión 1.4 · 2026-12-16 · Implementa `SPEC.md`. Orden de construcción en `TASKS.md`. Historial: 1.0 (2026-11-17) plan inicial; 1.1 lo alinea con lo construido (H1 cerrado; H2 en curso) y con D-009 a D-018; 1.2 (2026-11-20); 1.3 añade los contratos de 0018 a 0020 (D-025 a D-027); 1.4 lo alinea con el código tras el informe de drift del 2026-12-16.
 > **Regla para el agente:** donde este plan dice "verificar", consulta la documentación vigente de la librería (§13) antes de escribir código; no confíes en memoria para APIs ni versiones. Los límites del plan gratuito de Supabase y las políticas de hosting cambian: verifícalos al inicio del proyecto.
 > **D-009 (ya aplicado en el cuerpo):** solo se encolan offline `orden_compra.registrar`, `orden_compra.recibir`, `orden_compra.pagar`, `tercero.crear` (proveedor), `gasto.registrar` y `adjunto.vincular`; `pedido_venta.crear` es solo online. Sin estado `bloqueada`, sin Realtime, sin stock estimado, `sync_pull` con un solo cursor, y Pendientes sin editar ni importar.
 
@@ -13,17 +13,17 @@
 | Cliente | **Vite + React + TypeScript (strict)** SPA | App privada tras login: no necesita SSR; build estático simple y PWA robusta |
 | Estilos | Tailwind CSS | Rapidez, mobile-first |
 | PWA | `vite-plugin-pwa` (Workbox), `registerType: 'prompt'` | Aviso de actualización controlado (RF-OPS-03) |
-| Datos locales | **Dexie** (IndexedDB) + `dexie-react-hooks` (`useLiveQuery`) | La UI siempre lee del caché local; funciona offline |
+| Datos locales | **Dexie** (IndexedDB), con `liveQuery` en hooks propios | La UI siempre lee del caché local; funciona offline |
 | Backend | **Supabase** (Postgres, Auth, Storage) plan gratuito; sin Realtime (D-009) | Costo ≈ $0, Postgres estándar (portable) |
 | Cliente Supabase | `@supabase/supabase-js` v2 | |
 | Validación | **Zod** (payloads de ops, formularios) | Un esquema compartido cliente/pruebas |
 | Enrutado | React Router | |
-| PDFs | `@react-pdf/renderer` con **import dinámico** | Maquetación declarativa; carga diferida |
-| Gráficos | Recharts (carga diferida) | |
+| PDFs | `@react-pdf/renderer` con **import dinámico** (pendiente, T-M4-07) | Maquetación declarativa; carga diferida |
+| Gráficos | SVG propio (`ui/tablero/`) | Sin dependencia; poco peso |
 | Pruebas | Vitest, Testing Library, `fake-indexeddb`, **PGlite** (DB rápida), Supabase CLI local (integración), Playwright (e2e, incl. offline y WebKit), fast-check (propiedades) | |
 | Hosting | **Cloudflare Pages** (build estático) | Gratis; verificar términos de uso comercial vigentes |
 | CI/CD | GitHub Actions | |
-| Errores | Registro local en anillo + Sentry (opcional, con scrub de PII) | |
+| Errores | Pendiente (T-M8-03): registro local en anillo + Sentry (opcional, con scrub de PII) | |
 
 Versiones: las fijadas en `apps/web/package.json` y su lockfile (p. ej. Vite 8, `vite-plugin-pwa` 2.0, Dexie 4). Al actualizar, verificar la documentación (§13).
 
@@ -52,41 +52,35 @@ Versiones: las fijadas en `apps/web/package.json` y su lockfile (p. ej. Vite 8, 
 2. **La UI lee del caché local** (stale-while-revalidate): lee de Dexie sin necesitar red; el puller lo refresca.
 3. **Una sola ruta de escritura para lo que admite offline** (`aplicar_ops`, online u offline: mismo código, misma idempotencia). Los cobros y los cambios de estado son **solo online** y también van por ops de `aplicar_ops` (§4.3; 0019 y 0020); la edición de maestros es solo online, por `UPDATE` o RPC, con los triggers como autoridad (§4.5). «Registrar cobro y finalizar» son dos ops en orden, sin atomicidad entre ellas (D-027).
 4. **Dominio puro y probado** en `domain/`, sin dependencias de React, Dexie ni Supabase.
-5. **Puertos e implementaciones:** `application/` depende de interfaces (puertos) que implementa `infra/`; así se prueba sin red ni IndexedDB reales.
+5. **Red inyectable:** lo que sale a la red (API de catálogo y terceros, escritor, puller, sesión) se inyecta, así se prueba sin red. `application/` lee Dexie (`infra/db`) directamente; las pruebas usan `fake-indexeddb`.
 
 ## 3. Estructura del repositorio
 
-Estado a 2026-11-18. «Pendiente (T-…)» marca lo que aún no existe y la tarea que lo crea.
+Estado a 2026-12-16. «Pendiente (T-…)» marca lo que aún no existe y la tarea que lo crea.
 
 ```
 /
-├─ CLAUDE.md · AGENTS.md                      existen
-├─ docs/spec/{SPEC,PLAN,TASKS}.md             existen
+├─ CLAUDE.md · AGENTS.md
+├─ docs/spec/{SPEC,PLAN,TASKS}.md
 ├─ supabase/
-│  ├─ config.toml                             existe
-│  ├─ migrations/0001 … 0020                  existen
-│  └─ seed.sql                                pendiente: datos de demo SOLO local
-├─ scripts/
-│  ├─ test-db.mjs · test-integration.mjs      existen
-│  └─ backup.sh · restore-check.sh · keepalive.sh   pendientes (T-M8)
+│  ├─ config.toml · catalogo_inicial.sql
+│  └─ migrations/0001 … 0021
+├─ scripts/                test-db · test-integration · test-e2e · socios · cargar-catalogo
+│                          backup.sh · restore-check.sh · keepalive.sh: pendientes (T-M8)
 ├─ tests/
-│  ├─ db/                                     existe: PGlite, un archivo por área, descubiertos solos
-│  ├─ integration/                            existe: Supabase local (RLS por JWT, concurrencia, RPC); `entorno.mjs` es el arnés común
-│  └─ e2e/                                    pendiente (T-M2-09): Playwright
-├─ apps/web/src/
-│  ├─ domain/auth                             existe (puerto de sesión)
-│  ├─ domain/ (pricing, totals, pedidoEstados, ordenEstados, money, units)   pendiente (T-M3, T-M4)
-│  ├─ application/auth                        existe (AuthProvider); casos de uso y puertos pendientes
-│  ├─ infra/db/                               existe: db.ts (Dexie) · deviceId.ts
-│  ├─ infra/supabase/client.ts                existe; llamadas a aplicar_ops, sync_pull y storage pendientes (T-M2-04/05)
-│  ├─ infra/auth/servicioAuth.ts              existe
-│  ├─ infra/sync/                             pendiente (T-M2-04 a 06): writer · puller · pendientesService
-│  ├─ pwa/                                    existe: config.ts · almacenamiento.ts · AvisoActualizacion.tsx
-│  ├─ ui/                                     existen: Home · Ajustes · ComoInstalar · auth/; pantallas y pdf/ pendientes
-│  ├─ lib/                                    existen: formato.ts · uuid.ts; logger pendiente
-│  ├─ test/                                   existe: servicioAuthFalso.ts (utilidades de prueba)
-│  └─ main.tsx · routes.tsx                   existen
-└─ .github/workflows/                         ci.yml existe; db-push · backup · keepalive pendientes (T-M8)
+│  ├─ db/                  PGlite, un archivo por área, descubiertos solos
+│  └─ integration/         Supabase local (RLS por JWT, concurrencia, RPC); `entorno.mjs` es el arnés común
+├─ apps/web/
+│  ├─ e2e/                 Playwright
+│  └─ src/
+│     ├─ domain/           auth · pricing · totals · pedidoEstados
+│     ├─ application/      auth · catalogo · compras · gastos · inventario · sync · terceros · ventas
+│     ├─ infra/            auth · db · supabase · sync (writer, puller, outbox, pendientes, adjuntos)
+│     ├─ pwa/              config · almacenamiento · AvisoActualizacion
+│     ├─ ui/               pantallas, componentes y marco; `pdf/` pendiente (T-M4-07)
+│     ├─ lib/              formato · imagen · uuid
+│     └─ test/             utilidades de prueba
+└─ .github/workflows/      ci.yml; db-push · backup · keepalive pendientes (T-M8)
 ```
 
 ## 4. Base de datos
@@ -511,7 +505,7 @@ De dónde sale cada tabla:
 - **Registros creados offline** viven en las mismas tablas con `_pendiente = op_id`, para que las listas los muestren con ⏳. Al aplicarse la op, el siguiente pull trae la fila del servidor y reemplaza a la local (mismo `id`).
 - **Ciclo de vida de la outbox:** nace `pendiente`; `ok` o `ya_aplicada` borran la fila y quitan `_pendiente`; `error` la marca `error` con el código y el mensaje; `revision` la marca `revision`. **No existe `bloqueada`** (D-009) (eliminada de `EstadoOutbox` en T-M2-05).
 - **Fotos (T-M2-08):** `lib/imagen.ts` comprime a WebP (lado largo ≤ 1280 px, ≈ ≤ 150 KB; JPEG si el navegador no codifica WebP). `adjuntosService.guardar` las deja en `adjuntos_locales` (`id` uuid, `op_id` de la op principal, `entidad`, `entidad_id`, `path`, `mime`, `blob`). `path` en el bucket `soportes`: `<entidad>/<entidad_id>/<id>.<webp|jpg>`. Estados: `local` → `subiendo` → `subida` → `vinculada` (borra el blob) o `error` (con `error`). Solo se sube cuando la op principal ya no está en outbox; el vínculo es `adjunto.vincular` con `op_id` = `id` del adjunto (idempotente). Reintento manual: `pendientesService.subir` invoca `adjuntos.subirListas()` tras las ops.
-- **Se leen online, sin espejo local:** `v_por_reembolsar`, los pagos de pedidos fuera del snapshot, el kardex y los gastos de otros dispositivos.
+- **Se leen online, sin espejo local:** el historial de estados (`eventos_estado`), `v_por_reembolsar`, los pagos de pedidos fuera del snapshot, el kardex y los gastos de otros dispositivos.
 
 ### 5.2 Escritor (`infra/sync/writer.ts`)
 ```
@@ -530,7 +524,7 @@ commit(op):
 - **Subida de varias ops:** el cliente las envía **de una en una**, por orden de `created_at`, y se detiene en la primera cuyo resultado no sea `ok` ni `ya_aplicada` (RF-SYN-07; cierra H-12). Las siguientes siguen `pendiente` hasta que el usuario resuelva la que falló, así una dependiente (`adjunto.vincular` tras `gasto.registrar`) nunca se envía antes que su base. El servidor sigue aceptando lotes (D-013), pero el cliente no los usa. Estado de la fila según `status`: `ok` y `ya_aplicada` → se borra; `error` → `error` (con `error: {codigo, mensaje}`); `revision` → `revision` (con `resultado: {candidatos}`).
 - **Resolución de una `revision`:** la UI de decisión escribe la `resolucion` elegida dentro de `datos` de la misma fila y la devuelve a `pendiente` (no es edición del usuario). La fila local `_pendiente` se conserva hasta resolver; con `usar_existente`, el siguiente pull trae el registro real y reemplaza la fila provisional.
 
-### 5.3 Centro de pendientes (`ui/screens/Pendientes`)
+### 5.3 Centro de pendientes (`ui/pendientes/`)
 Lista con resumen legible por tipo (p. ej. "Compra a Don Luis · 10 × Café Sierra · $100.000 · hace 2 d"), checkbox, **Descartar** (confirma; borra blobs) y **Subir seleccionados**. Resultado por fila (✔/⚠/✖). Banner global: "N sin subir (el más viejo: hace X)". **Exportar JSON** (D-009); sin Editar ni Importar.
 
 Formato del JSON exportado: `{ "version": 1, "device_id": "…", "exportado_en": "ISO UTC", "ops": [ { "op_id", "tipo", "datos", "estado", "created_at" } ] }`. No incluye los blobs de fotos (el archivo avisa cuántas fotos locales quedan sin exportar).
@@ -594,6 +588,9 @@ No se construye (D-006). El mensaje que arma la web es texto libre de un solo pr
 | `concurrencia.test.mjs` | [E6] / RN-INV-03: dos conexiones `pg` reales finalizan pedidos sobre la última unidad. Escenarios: bloqueo observado en `pg_stat_activity`, 10 rondas simultáneas, 3 pedidos y PostgREST con dos JWT. Uno gana y el otro recibe «Stock insuficiente»; el stock nunca queda negativo; con stock para ambos, ninguno se bloquea de más |
 | `rls.test.mjs` | RNF-SEC-02 / [E12]: miembro ve las mismas filas que el administrador en todas las tablas; no miembro autenticado ve 0 filas en todas las tablas y vistas, no inserta/edita/borra, `aplicar_ops` responde `NO_AUTORIZADO`; sin sesión (anon) recibe 401/403 |
 | `privilegios.test.mjs` | RNF-SEC-03 / H-15 en Supabase real: privilegios por defecto del rol `postgres`, función nueva sin `EXECUTE` para `anon`, `ping()` y todas las funciones de `public` rechazadas para `anon` por PostgREST |
+| `op_pedido_venta_posterior.test.mjs` | `cambiar_estado` concurrente sobre el mismo pedido |
+| `op_orden_compra_posterior.test.mjs` | `recibir` y `pagar` concurrentes sobre la misma orden; `sync_pull` con recepciones, pagos y canceladas |
+| `reembolsos.test.mjs` | Cobros y reembolsos concurrentes sobre el último saldo (RN-PAG-02/04) |
 | `ops_extremo_a_extremo.test.mjs` | Ops 0007-0012 con JWT de miembro: `tercero.crear`, compra apertura e inmediata, gasto, adjunto, pedido, cobro, finalización, remisión, idempotencia, rechazo vs. revisión, `sync_pull` |
 
 **E2E (T-M2-09, CAM-49).** `apps/web/e2e/*.spec.ts`, `npm run test:e2e` (nota T-M2-09 de `DECISIONS.md`). Playwright corre en la imagen oficial `mcr.microsoft.com/playwright` (servicio `e2e` de `docker-compose.yml`, versión igual a `@playwright/test`) contra Supabase local real, con la app construida en modo `e2e` y servida con `vite preview`; Chromium y WebKit a 360 px. No entra en `test:db` ni en CI. Hasta H3 no hay pantallas de captura: un gancho solo de prueba (`window.__camino_e2e`, existe solo en el build `e2e`; `bundle.test.ts` lo vigila) llama al escritor real.

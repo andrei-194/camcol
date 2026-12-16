@@ -1,11 +1,11 @@
 # SPEC — Plataforma operativa Camino Col (MVP)
 
-> Versión 1.4 · 2026-12-01 · Estado: listo para implementación, **salvo la migración `0001_core.sql`, que aún implementa el flujo anterior** (ver `docs/DECISIONS.md`, D-002 y D-004, y la tarea T-M1-00).
+> Versión 1.5 · 2026-12-16 · Estado: en implementación (avance en `TASKS.md`).
 > Cambio 1.1: el pedido de venta termina en `finalizado` cuando se confirma el pago; ahí se descuenta el stock. Desaparecen los estados de alistamiento, despacho y entrega.
 > Cambio 1.2 (D-009): el offline se recorta a compra, proveedor y gasto. Pedidos, cobros, estados y clientes requieren conexión. Sin Realtime, sin "stock estimado" y sin editar ni importar pendientes.
 > Cambio 1.3 (D-015, T-M1-17): entran al MVP el **reembolso** de un pedido cancelado o devuelto que ya tenía cobros (RF-PAG-04..06, RN-PAG-02..07) y el **control de sobrepago** al cobrar. La devolución de mercancía sigue siendo solo total.
 > Cambio 1.4 (D-021, T-M3-03): editar y borrar terceros solo con conexión (RF-TER-06, E19). Solo los documentos emitidos guardan una copia de los datos del tercero.
-> Documentos hermanos: `PLAN.md` (cómo), `TASKS.md` (en qué orden). Esquema SQL de referencia: `supabase/migrations/0001_core.sql` (probado, 24 pruebas en `tests/db/core.test.mjs`).
+> Documentos hermanos: `PLAN.md` (cómo), `TASKS.md` (en qué orden). Esquema: `supabase/migrations/` (probado en `tests/db/`).
 > Convención: **DEBE** = obligatorio, **DEBERÍA** = recomendado, **PUEDE** = opcional. Cada requisito tiene ID (`RF-…`, `RN-…`, `RNF-…`) y **cada prueba debe citar el ID que cubre**.
 
 ---
@@ -80,7 +80,7 @@ Factura electrónica DIAN · automatización/API de WhatsApp · checkout de cami
 
 ## 6. Modelo de dominio (resumen)
 
-Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedor), `productos`, `articulos`, `unidades`, `listas_precio`, `precios`, `pedidos_venta`(+`_items`), `ordenes_compra`(+`_items`), `recepciones`(+`_items`), `lotes`, `movimientos_inventario` (libro append-only), `pagos`, `gastos`, `documentos` (+`consecutivos`), `eventos_estado`, `sync_ops`, `miembros`. Vistas: `v_stock`, `v_necesidades_compra`, `v_cuentas_por_cobrar`, `v_cuentas_por_pagar`, `v_ventas_pedido`, `v_ventas_diarias`, `v_ventas_por_articulo`; función `resumen_periodo(desde,hasta)`.
+Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedor), `productos`, `articulos`, `unidades`, `listas_precio`, `precios`, `pedidos_venta`(+`_items`), `ordenes_compra`(+`_items`), `recepciones`(+`_items`), `lotes`, `movimientos_inventario` (libro append-only), `pagos`, `gastos`, `documentos` (+`consecutivos`), `eventos_estado`, `adjuntos`, `configuracion`, `sync_ops`, `tipos_op`, `miembros`. Vistas: `v_stock`, `v_necesidades_compra`, `v_cuentas_por_cobrar`, `v_cuentas_por_pagar`, `v_por_reembolsar`, `v_ventas_pedido`, `v_ventas_diarias`, `v_ventas_por_articulo`; función `resumen_periodo(desde,hasta)`.
 
 **Regla de oro:** el stock **nunca se edita**; es la suma de `movimientos_inventario`.
 
@@ -163,7 +163,7 @@ Fuente de verdad: `0001_core.sql`. Entidades: `terceros` (roles cliente/proveedo
 - **RF-DSH-05** Con conexión se actualiza al abrir y con "Actualizar"; sin conexión muestra la última copia con la etiqueta **"datos al …"**.
 
 ### 7.10 Sincronización y pendientes (SYN)
-- **RF-SYN-01** Toda escritura **que admite offline** pasa por **una sola ruta**: el servidor recibe **operaciones** (`aplicar_ops`) con `op_id`; es idempotente. Lo que exige conexión (catálogo, editar o borrar terceros, cobros, cambios de estado) va por `UPDATE` o RPC con RLS y nunca se encola.
+- **RF-SYN-01** Toda escritura **que admite offline** pasa por **una sola ruta**: el servidor recibe **operaciones** (`aplicar_ops`) con `op_id`; es idempotente. Lo que exige conexión nunca se encola: el catálogo y la edición o borrado de terceros van por `UPDATE` o RPC con RLS; los cobros, reembolsos y cambios de pedidos y compras van por ops de `aplicar_ops` (`PLAN.md` §4.3).
 - **RF-SYN-02** Con conexión, la operación se envía **de inmediato** (timeout 8 s). Si hay fallo de **red** y la operación admite offline (D10), se guarda en la outbox como pendiente; las demás muestran "Requiere conexión" y no se encolan. Si el servidor la **rechaza** (validación/permiso), se muestra el error y **no** se encola.
 - **RF-SYN-03** **Nunca** hay envío automático de pendientes. Se avisa (banner con conteo y antigüedad del más viejo), pero solo se sube al pulsar **"Subir seleccionados"** en la pantalla **Pendientes**.
 - **RF-SYN-04** Pantalla **Pendientes:** lista con resumen legible, estado (`pendiente`, `error`, `revisión`), selección múltiple, descartar y subir. No se editan: se descarta y se rehace. Resultado por registro: ✔ subido · ⚠ requiere decisión · ✖ error (queda pendiente).
@@ -291,7 +291,7 @@ Más tarde: banner "Tienes N sin subir (el más viejo: hace X)" → Pendientes �
 ```
 
 ### 10.3 Operaciones del MVP
-`tercero.crear` · `pedido_venta.crear` (incluye cliente nuevo opcional + ítems; solo con conexión, nunca se encola) · `orden_compra.registrar` (incluye proveedor nuevo opcional + ítems + recepción opcional + pagos opcionales) · `orden_compra.recibir` · `orden_compra.pagar` · `orden_compra.cancelar` (requiere conexión) · `gasto.registrar` · `adjunto.vincular` · `pago.reembolsar` (solo con conexión, nunca se encola). Contratos JSON en `PLAN.md` §4.3.
+`tercero.crear` · `pedido_venta.crear` (incluye cliente nuevo opcional + ítems; solo con conexión, nunca se encola) · `orden_compra.registrar` (incluye proveedor nuevo opcional + ítems + recepción opcional + pagos opcionales) · `orden_compra.recibir` · `orden_compra.pagar` · `orden_compra.cancelar` (requiere conexión) · `pedido_venta.cambiar_estado`, `pedido_venta.editar_items`, `pedido_venta.editar_envio` y `pago.cobrar` (solo con conexión, nunca se encolan) · `gasto.registrar` · `adjunto.vincular` · `pago.reembolsar` (solo con conexión, nunca se encola). Contratos JSON en `PLAN.md` §4.3.
 
 ### 10.4 Conflictos y casos borde
 - **Doble envío por respuesta perdida:** idempotencia por `op_id` (RF-SYN-05).

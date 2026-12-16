@@ -607,3 +607,9 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **UAT:** en un proyecto Supabase de ensayo, para no dejar en producción movimientos que no se pueden borrar.
 - **Nueva tarea:** pantalla de inventario inicial (T-M6-05, CAM-118); la spec ya la cubre (RF-COM-01, RN-COM-04).
 - **CAM-113 (regla de negocio):** el anticipo de una compra cancelada se debe poder registrar como reembolso sobre esa misma compra. Va en v1.1; antes de implementarlo se escribe en `SPEC.md` y `PLAN.md` y pasa por `egm-review`.
+
+## D-032 · Brechas de interfaz del informe de drift — 2026-12-16
+
+- **Contexto:** `docs/revisiones/drift/2026-12-16_DRIFT_REPORT.md`: requisitos de tareas marcadas hechas que la app no cumple en pantalla.
+- **Decisión (aprobada por el socio):** salen después, en v1.1: RF-CAT-01 (proveedor habitual y tasa de impuesto del artículo; editar o borrar productos), RF-COM-01 (notas y unidad de origen) y RF-PAG-03 (vincular un gasto a un pedido o compra). La spec no cambia.
+- **Pendiente de decidir:** RF-COM-05 (qué socio puso el dinero y foto en el pago posterior): antes de salir o en v1.1.
