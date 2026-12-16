@@ -1,0 +1,71 @@
+name: DB push (producción)
+
+# Aplica las migraciones pendientes al proyecto Supabase de producción (T-M8-08, PLAN.md §11).
+# Es manual y solo corre desde `main`, con el CI de ese commit en verde. Pasos previos en docs/runbook.md §6.
+# Secrets: SUPABASE_ACCESS_TOKEN y SUPABASE_DB_PASSWORD (solo en los pasos que hablan con Supabase).
+# Variable: SUPABASE_PROJECT_REF (no es secreta).
+on:
+  workflow_dispatch:
+    inputs:
+      backup:
+        description: 'Confirmo que hay un backup reciente (o que la base de producción está vacía)'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: db-push
+  cancel-in-progress: false
+
+jobs:
+  db-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exigir la rama main
+        run: |
+          test "$GITHUB_REF" = "refs/heads/main" || { echo "Solo se aplica desde main. No se aplicó nada."; exit 1; }
+
+      - name: Confirmar el backup
+        env:
+          BACKUP: ${{ inputs.backup }}
+        run: |
+          test "$BACKUP" = "true" || { echo "Falta confirmar el backup (PLAN.md §11)."; exit 1; }
+
+      - name: Exigir el CI en verde
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for trabajo in base-de-datos app-web; do
+            verde=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=$trabajo&per_page=100" --jq '[.check_runs[].conclusion] | length > 0 and all(. == "success")')
+            test "$verde" = "true" || { echo "El trabajo $trabajo del CI no está en verde."; exit 1; }
+          done
+
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+
+      - name: Enlazar el proyecto
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: npx supabase link --project-ref "$PROJECT_REF"
+
+      - name: Migraciones que se van a aplicar
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: npx supabase db push --remote --dry-run
+
+      - name: Aplicar migraciones
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: npx supabase db push --remote --yes

@@ -64,7 +64,7 @@ Estado a 2026-12-16. «Pendiente (T-…)» marca lo que aún no existe y la tare
 ├─ docs/spec/{SPEC,PLAN,TASKS}.md
 ├─ supabase/
 │  ├─ config.toml · catalogo_inicial.sql
-│  └─ migrations/0001 … 0021
+│  └─ migrations/0001 … 0022
 ├─ scripts/                test-db · test-integration · test-e2e · socios · cargar-catalogo
 │                          backup.sh · restore-check.sh · keepalive.sh: pendientes (T-M8)
 ├─ tests/
@@ -80,7 +80,7 @@ Estado a 2026-12-16. «Pendiente (T-…)» marca lo que aún no existe y la tare
 │     ├─ ui/               pantallas, componentes y marco; `pdf/` pendiente (T-M4-07)
 │     ├─ lib/              formato · imagen · uuid
 │     └─ test/             utilidades de prueba
-└─ .github/workflows/      ci.yml; db-push · backup · keepalive pendientes (T-M8)
+└─ .github/workflows/      ci.yml; db-push; backup · keepalive pendientes (T-M8)
 ```
 
 ## 4. Base de datos
@@ -111,6 +111,7 @@ Todas solo hacia adelante. Los nombres de los CHECK de 0001 son anónimos.
 | `0019_ops_pedido_venta` | Ops `pedido_venta.cambiar_estado`, `pedido_venta.editar_items` y `pedido_venta.editar_envio` (T-M1-20, CAM-115) | Hecha |
 | `0020_op_pago_cobrar` | Op `pago.cobrar` (T-M1-21, CAM-116, D-027) | Hecha |
 | `0021_total_al_peso` | El total del pedido de venta se redondea al peso (T-M1-22, CAM-117, D-029) | Hecha |
+| `0022_grant_por_reembolsar` | `grant select` explícito en `v_por_reembolsar` para `authenticated` (CAM-82) | Hecha |
 
 Endurecimiento vigente (0004 y 0014): `set search_path` fijo en todas las funciones (`detectar_duplicados_tercero` usa `public, extensions` porque `pg_trgm` vive en `extensions`); ninguna función ejecutable por `anon`, sin excepciones; `REVOKE` de tablas a `anon`.
 
@@ -546,7 +547,7 @@ Online: llamar `resumen_periodo`, `v_ventas_diarias`, `v_ventas_por_articulo`, `
 - Service worker: **precache del app shell** y `navigateFallback` a `index.html`. Sin `runtimeCaching`: las llamadas a Supabase no pasan por la caché del SW (equivale a NetworkOnly; los datos viven en Dexie).
 - `registerType: 'prompt'`: aviso "Nueva versión disponible — Actualizar"; no recargar con formularios sucios.
 - `navigator.storage.persist()` se pide al arrancar y al evento `appinstalled`; el estado se muestra en Ajustes. Contexto iOS (**verificar**): Safari puede purgar datos de sitios no instalados tras ~7 días sin uso; la PWA instalada tiene mejor trato; no hay Background Sync.
-- Hosting: `_redirects` (`/* /index.html 200`) y `_headers` (CSP, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy`). **Los valores exactos se fijan en T-M8-04**, porque el CSP necesita el dominio del proyecto Supabase de producción.
+- Hosting: sin `_redirects`; Cloudflare Pages sirve `index.html` en las rutas de la app mientras la salida no tenga `404.html` (D-033). `_headers` (CSP, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy`). **Los valores exactos se fijan en T-M8-04**, porque el CSP necesita el dominio del proyecto Supabase de producción.
 
 ## 7. PDFs y compartir
 
@@ -607,7 +608,7 @@ No se construye (D-006). El mensaje que arma la web es texto libre de un solo pr
 - **Producción:** un proyecto Supabase gratuito. (Opcional: segundo proyecto como *staging*; verificar el cupo del plan.)
 - `ci.yml` (en cada PR y en cada push a `main` y `release/**`, D-017): `npm run test:db`, y en `apps/web` pruebas, `tsc --noEmit`, lint y build. La integración real y los E2E (T-M2-09) se corren en local (§10), no en CI. **Verde obligatorio para fusionar a `main`.**
 - Despliegue del front: integración Git de Cloudflare Pages (rama `main`); variables `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
-- `db-push.yml`: **manual** (`workflow_dispatch`), requiere CI verde y un backup reciente; usa `SUPABASE_ACCESS_TOKEN` y `SUPABASE_DB_PASSWORD` como secrets.
+- `db-push.yml`: **manual** (`workflow_dispatch`), solo desde `main`; exige el CI de ese commit en verde y la confirmación de un backup reciente. Usa los secrets `SUPABASE_ACCESS_TOKEN` y `SUPABASE_DB_PASSWORD` y la variable `SUPABASE_PROJECT_REF`. Los pasos del panel están en `docs/runbook.md` §6. El front se publica al fusionar y las migraciones se aplican después: cada migración debe seguir sirviendo al front anterior.
 - Flujo de ramas: una rama por tarea, que se integra en `release/<hito>` sin PR; un solo PR por release (D-017). Mensajes de commit convencionales.
 
 ## 12. Operación en el plan gratuito

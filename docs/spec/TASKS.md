@@ -153,7 +153,7 @@
 - [ ] **T-M8-05** ([CAM-79](https://linear.app/caminocol/issue/CAM-79)) Rendimiento: virtualizar listas, presupuesto de bundle, Lighthouse PWA. Cierra: RNF-PERF-01/02.
 - [ ] **T-M8-06** ([CAM-80](https://linear.app/caminocol/issue/CAM-80)) Accesibilidad: auditoría AA y tamaños táctiles. Cierra: RNF-UX-04.
 - [ ] **T-M8-07** ([CAM-81](https://linear.app/caminocol/issue/CAM-81)) E2E completos E1–E15 en Chromium y WebKit con red cortada y restablecida.
-- [ ] **T-M8-08** ([CAM-82](https://linear.app/caminocol/issue/CAM-82)) Despliegue: proyecto Supabase de producción, `db-push.yml`, Cloudflare Pages, crear usuarios y `miembros`, cargar configuración del negocio y catálogo inicial.
+- [ ] **T-M8-08** ([CAM-82](https://linear.app/caminocol/issue/CAM-82)) Despliegue: proyecto Supabase de producción, `db-push.yml`, Cloudflare Pages, crear usuarios y `miembros`, cargar configuración del negocio y catálogo inicial. **Avance (2026-12-16):** `db-push.yml`, `tests/db/despliegue.test.mjs` y los pasos del panel (`docs/runbook.md` §6) integrados (con `egm-lite`, `docs/revisiones/tareas/CAM-82-egm-lite.md`, y la migración `0022`). Faltan las cuentas, el primer `db push` y la comprobación en el teléfono; el catálogo y la configuración esperan a CAM-75 (D-031).
 - [ ] **T-M8-09** ([CAM-83](https://linear.app/caminocol/issue/CAM-83)) **UAT con ambos socios en dispositivos reales** (iPhone y Android): checklist abajo. Cierra: métrica de éxito de la spec.
 
 ### Checklist UAT (T-M8-09)
