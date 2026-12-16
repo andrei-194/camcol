@@ -7,8 +7,8 @@ import { CompraNueva } from './ui/compras/CompraNueva'
 import { Compras } from './ui/compras/Compras'
 import { GastoNuevo } from './ui/gastos/GastoNuevo'
 import { Gastos } from './ui/gastos/Gastos'
+import { Inventario } from './ui/inventario/Inventario'
 import { Mas } from './ui/Mas'
-import { Proximamente } from './ui/Proximamente'
 import { LoginPage } from './ui/auth/LoginPage'
 import { Catalogo } from './ui/catalogo/Catalogo'
 import { FormularioArticulo } from './ui/catalogo/FormularioArticulo'
@@ -38,7 +38,7 @@ export function AppRoutes() {
         <Route path="/compras" element={<Compras />} />
         <Route path="/compras/nueva" element={<CompraNueva />} />
         <Route path="/compras/:id" element={<CompraDetalle />} />
-        <Route path="/inventario" element={<Proximamente titulo="Inventario" detalle="Aquí verás el stock, el kardex y los lotes." />} />
+        <Route path="/inventario" element={<Inventario />} />
         <Route path="/gastos" element={<Gastos />} />
         <Route path="/gastos/nuevo" element={<GastoNuevo />} />
         <Route path="/pendientes" element={<Pendientes />} />

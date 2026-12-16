@@ -170,12 +170,10 @@ describe('rutas del marco', () => {
     expect(screen.queryByRole('navigation', { name: 'Navegación principal' })).toBeNull()
   })
 
-  it.each([
-    ['/inventario', 'Inventario'],
-  ])('%s existe y avisa que llega pronto', async (ruta, titulo) => {
-    enSesion(ruta)
-    expect(await screen.findByRole('heading', { level: 1, name: titulo })).toBeInTheDocument()
-    expect(screen.getByText(/llega pronto/i)).toBeInTheDocument()
+  it('[RF-INV-01] /inventario abre la pantalla de stock', async () => {
+    enSesion('/inventario')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inventario' })).toBeInTheDocument()
+    expect(screen.queryByText(/llega pronto/i)).toBeNull()
   })
 
   it('Más reúne Pendientes, Catálogo, Clientes y proveedores, Gastos, Ajustes y Cómo instalar', async () => {
