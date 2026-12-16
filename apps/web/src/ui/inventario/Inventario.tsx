@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react'
 import { useCatalogoCtx } from '../../application/catalogo/contexto'
 import { useStock, type ExistenciaArticulo } from '../../application/inventario/stock'
-import { formatCantidad, formatFechaHora } from '../../lib/formato'
+import { formatCantidad } from '../../lib/formato'
 import { Aviso } from '../componentes/Aviso'
 import { Dinero } from '../componentes/Dinero'
 import { EtiquetaEstado } from '../componentes/EtiquetaEstado'
 import { Pagina } from '../componentes/Pagina'
 import { Tarjeta } from '../componentes/Tarjeta'
 
-/** `/inventario`: stock por artículo (RF-INV-01). Lee de Dexie: sin red muestra el último dato con su hora (RF-INV-05). */
+/** `/inventario`: stock por artículo (RF-INV-01). Lee de Dexie: sin red muestra el último dato; la hora («Datos al …») la pone la barra del marco (RF-INV-05). */
 export function Inventario() {
   const { db } = useCatalogoCtx()
   const carga = useStock(db)
@@ -16,22 +16,20 @@ export function Inventario() {
     <Pagina titulo="Inventario">
       {carga.fase === 'cargando' && <p role="status">Cargando…</p>}
       {carga.fase === 'error' && <Aviso tono="error">No se pudo leer el inventario guardado en este teléfono.</Aviso>}
-      {carga.fase === 'listo' && (
-        <>
-          {carga.ultimoPull && (
-            <p className="text-pequeno text-texto-secundario">Datos al {formatFechaHora(carga.ultimoPull)}</p>
-          )}
-          {carga.existencias.length === 0 ? (
-            <Aviso>Todavía no hay datos de inventario. Aparecen después de la primera sincronización.</Aviso>
-          ) : (
-            <ul aria-label="Stock por artículo" className="flex flex-col gap-3">
-              {carga.existencias.map((e) => (
-                <Articulo key={e.articuloId} e={e} />
-              ))}
-            </ul>
-          )}
-        </>
-      )}
+      {carga.fase === 'listo' &&
+        (carga.existencias.length === 0 ? (
+          <Aviso>
+            {carga.ultimoPull
+              ? 'No hay artículos con inventario.'
+              : 'Todavía no hay datos de inventario. Aparecen después de la primera sincronización.'}
+          </Aviso>
+        ) : (
+          <ul aria-label="Stock por artículo" className="flex flex-col gap-3">
+            {carga.existencias.map((e) => (
+              <Articulo key={e.articuloId} e={e} />
+            ))}
+          </ul>
+        ))}
     </Pagina>
   )
 }
