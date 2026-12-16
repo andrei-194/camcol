@@ -614,3 +614,11 @@ Pantallas `/catalogo`, `/catalogo/articulos/nuevo|:id` y `/catalogo/listas`; `Se
 - **Decisión (aprobada por el socio):** salen después, en v1.1: RF-CAT-01 (proveedor habitual y tasa de impuesto del artículo; editar o borrar productos), RF-COM-01 (notas y unidad de origen) y RF-PAG-03 (vincular un gasto a un pedido o compra). La spec no cambia.
 - **RF-COM-05** (qué socio puso el dinero y foto en el pago posterior): también va a v1.1 (decisión del socio, 2026-12-16). Las compras y pagos registrados antes quedan sin ese dato.
 - **Tareas:** T-M5-08 (CAM-119, RF-COM-05) y T-M5-09 (CAM-120, el resto).
+
+## D-033 · Primer despliegue: Cloudflare Pages y `db push` desde GitHub — 2026-12-16
+
+- **Cloudflare Pages se mantiene.** Cloudflare recomienda Workers para proyectos nuevos, pero Pages sigue funcionando y sirve un build estático sin configuración en el repo. Migrar después es posible.
+- **Sin `_redirects`:** Pages ya devuelve `index.html` en las rutas sin archivo si no hay `404.html`; la prueba `tests/db/despliegue.test.mjs` vigila que no aparezca uno.
+- **CLI de Supabase del lockfile:** `db-push.yml` usa `npm ci` y `npx supabase`, la misma versión que en local, sin acciones de terceros. Desde la CLI 3, `db push` necesita `--remote`.
+- **Backup:** el workflow no puede comprobarlo hasta que exista `backup.yml` (CAM-75); por ahora es una casilla que confirma quien lo lanza.
+- **Alcance en la ola 2:** sin catálogo ni configuración reales (D-031, regla 14). El *keep-alive* llega con CAM-76.

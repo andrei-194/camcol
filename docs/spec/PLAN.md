@@ -80,7 +80,7 @@ Estado a 2026-12-16. «Pendiente (T-…)» marca lo que aún no existe y la tare
 │     ├─ ui/               pantallas, componentes y marco; `pdf/` pendiente (T-M4-07)
 │     ├─ lib/              formato · imagen · uuid
 │     └─ test/             utilidades de prueba
-└─ .github/workflows/      ci.yml; db-push · backup · keepalive pendientes (T-M8)
+└─ .github/workflows/      ci.yml; db-push; backup · keepalive pendientes (T-M8)
 ```
 
 ## 4. Base de datos
@@ -546,7 +546,7 @@ Online: llamar `resumen_periodo`, `v_ventas_diarias`, `v_ventas_por_articulo`, `
 - Service worker: **precache del app shell** y `navigateFallback` a `index.html`. Sin `runtimeCaching`: las llamadas a Supabase no pasan por la caché del SW (equivale a NetworkOnly; los datos viven en Dexie).
 - `registerType: 'prompt'`: aviso "Nueva versión disponible — Actualizar"; no recargar con formularios sucios.
 - `navigator.storage.persist()` se pide al arrancar y al evento `appinstalled`; el estado se muestra en Ajustes. Contexto iOS (**verificar**): Safari puede purgar datos de sitios no instalados tras ~7 días sin uso; la PWA instalada tiene mejor trato; no hay Background Sync.
-- Hosting: `_redirects` (`/* /index.html 200`) y `_headers` (CSP, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy`). **Los valores exactos se fijan en T-M8-04**, porque el CSP necesita el dominio del proyecto Supabase de producción.
+- Hosting: sin `_redirects`; Cloudflare Pages sirve `index.html` en las rutas de la app mientras la salida no tenga `404.html` (D-033). `_headers` (CSP, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy`). **Los valores exactos se fijan en T-M8-04**, porque el CSP necesita el dominio del proyecto Supabase de producción.
 
 ## 7. PDFs y compartir
 
@@ -607,7 +607,7 @@ No se construye (D-006). El mensaje que arma la web es texto libre de un solo pr
 - **Producción:** un proyecto Supabase gratuito. (Opcional: segundo proyecto como *staging*; verificar el cupo del plan.)
 - `ci.yml` (en cada PR y en cada push a `main` y `release/**`, D-017): `npm run test:db`, y en `apps/web` pruebas, `tsc --noEmit`, lint y build. La integración real y los E2E (T-M2-09) se corren en local (§10), no en CI. **Verde obligatorio para fusionar a `main`.**
 - Despliegue del front: integración Git de Cloudflare Pages (rama `main`); variables `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
-- `db-push.yml`: **manual** (`workflow_dispatch`), requiere CI verde y un backup reciente; usa `SUPABASE_ACCESS_TOKEN` y `SUPABASE_DB_PASSWORD` como secrets.
+- `db-push.yml`: **manual** (`workflow_dispatch`), solo desde `main`; exige el CI de ese commit en verde y la confirmación de un backup reciente. Usa los secrets `SUPABASE_ACCESS_TOKEN` y `SUPABASE_DB_PASSWORD` y la variable `SUPABASE_PROJECT_REF`. Los pasos del panel están en `docs/runbook.md` §6.
 - Flujo de ramas: una rama por tarea, que se integra en `release/<hito>` sin PR; un solo PR por release (D-017). Mensajes de commit convencionales.
 
 ## 12. Operación en el plan gratuito
